@@ -38,6 +38,11 @@ import static org.junit.Assert.fail;
 public class MachineTest {
 
     private static final int FRESH_MACHINES_FOR_HASH_ORDER = 100;
+    private static final int FEW_VALUE_COUNT = 14;
+    private static final int MANY_VALUE_COUNT = 70;
+    private static final int SHARED_VALUE_COUNT = 2;
+    private static final int FIRST_SHARED_VALUE = FEW_VALUE_COUNT - SHARED_VALUE_COUNT;
+    private static final int VALUE_COUNT = FIRST_SHARED_VALUE + MANY_VALUE_COUNT;
 
     private String toIP(int ip) {
         String sb = String.valueOf((ip >> 24) & 0xFF) + '.' +
@@ -3531,6 +3536,263 @@ public class MachineTest {
             machine.addRule("e15", "{\"a\": [\"1.5\"]}");
             assertEquals("machine " + i, Collections.singleton("e0"), matches(machine, "0"));
         }
+    }
+
+    @Test
+    public void WHEN_OrSubRuleSharesExactValueWithSiblingThatHasWildcard_THEN_ItMatchesItsOtherValue()
+            throws Exception {
+        final Machine machine = new Machine();
+        machine.addRule("r", "{\"$or\": [{\"a\": [\"abc\", {\"wildcard\": \"a*z\"}]}, {\"a\": [\"abc\", \"abd\"]}]}");
+        assertEquals(Collections.singleton("r"), matches(machine, "abd"));
+    }
+
+    @Test
+    public void WHEN_OrSubRuleSharesExactValueWithSibling_THEN_ItMatchesItsOtherValue() throws Exception {
+        final Machine machine = new Machine();
+        machine.addRule("r", "{\"$or\": [{\"a\": [\"abc\", \"xyz\"]}, {\"a\": [\"abc\", \"abd\"]}]}");
+        assertEquals(Collections.singleton("r"), matches(machine, "abd"));
+    }
+
+    @Test
+    public void WHEN_OrSubRuleHasValuesOfSiblingAndOneMore_THEN_ItMatchesTheOneMore() throws Exception {
+        final Machine machine = new Machine();
+        machine.addRule("r", "{\"$or\": [{\"a\": [\"x\"]}, {\"a\": [\"x\", \"y\"]}]}");
+        assertEquals(Collections.singleton("r"), matches(machine, "y"));
+    }
+
+    @Test
+    public void WHEN_RuleIsAddedAgainWithOneMoreValue_THEN_ItMatchesTheNewValueInEveryMachine() throws Exception {
+        for (final String valuesAddedAgain : asList("\"x\", \"y\"", "\"y\", \"x\"")) {
+            for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                final Machine machine = new Machine();
+                machine.addRule("r", "{\"a\": [\"x\"]}");
+                machine.addRule("r", "{\"a\": [" + valuesAddedAgain + "]}");
+                assertEquals(valuesAddedAgain + " machine " + i, Collections.singleton("r"), matches(machine, "y"));
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_RuleIsAddedAgainWithValueOfOtherRule_THEN_ItMatchesTheValueInEveryMachine() throws Exception {
+        for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+            final Machine machine = new Machine();
+            machine.addRule("r1", "{\"a\": [\"x\"]}");
+            machine.addRule("r2", "{\"a\": [\"y\"]}");
+            machine.addRule("r1", "{\"a\": [\"x\", \"y\"]}");
+            assertEquals("machine " + i, new HashSet<>(asList("r1", "r2")), matches(machine, "y"));
+        }
+    }
+
+    @Test
+    public void WHEN_ValueDeletedFromRuleSharingValueWithOtherRuleIsAddedAgain_THEN_ItMatches() throws Exception {
+        final Machine machine = new Machine();
+        machine.addRule("r0", "{\"a\": [\"b\"]}");
+        machine.addRule("r2", "{\"a\": [\"a\", \"b\"]}");
+        machine.deleteRule("r2", "{\"a\": [\"a\"]}");
+        machine.addRule("r2", "{\"a\": [\"b\", \"a\"]}");
+
+        assertEquals(Collections.singleton("r2"), matches(machine, "a"));
+        assertEquals(new HashSet<>(asList("r0", "r2")), matches(machine, "b"));
+
+        machine.deleteRule("r2", "{\"a\": [\"a\", \"b\"]}");
+        machine.deleteRule("r0", "{\"a\": [\"b\"]}");
+        assertTrue(machine.isEmpty());
+    }
+
+    @Test
+    public void WHEN_ValueDeletedFromRuleIsAddedAgain_THEN_ItMatchesInEveryMachine() throws Exception {
+        for (final String valuesAddedAgain : asList("\"b\", \"a\"", "\"a\", \"b\"")) {
+            for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                final Machine machine = new Machine();
+                machine.addRule("r2", "{\"a\": [\"a\", \"b\"]}");
+                machine.deleteRule("r2", "{\"a\": [\"a\"]}");
+                machine.addRule("r2", "{\"a\": [" + valuesAddedAgain + "]}");
+                assertEquals(valuesAddedAgain + " machine " + i, Collections.singleton("r2"), matches(machine, "a"));
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_RuleIsAddedAgainWithValuesThatOverlapOnTwo_THEN_EveryValueMatchesInEveryMachine()
+            throws Exception {
+        final List<String> valuesInNoRule = asList("v" + VALUE_COUNT, "v1x");
+        for (final boolean isAdditionalNameStateReuse : asList(false, true)) {
+            for (final List<List<String>> addOrder : bothAddOrders()) {
+                for (final boolean isMatchedBetweenAdds : asList(false, true)) {
+                    for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                        final Machine machine = newMachine(isAdditionalNameStateReuse);
+                        machine.addRule("r", ruleOfValues(addOrder.get(0)));
+                        if (isMatchedBetweenAdds) {
+                            assertEquals(Collections.singleton("r"), matches(machine, addOrder.get(0).get(0)));
+                        }
+                        machine.addRule("r", ruleOfValues(addOrder.get(1)));
+
+                        final String context = "additional NameState reuse " + isAdditionalNameStateReuse
+                                + ", first rule has " + addOrder.get(0).size() + " values, match between adds "
+                                + isMatchedBetweenAdds + ", machine " + i + ", value ";
+                        for (final String value : allValues()) {
+                            assertEquals(context + value, Collections.singleton("r"), matches(machine, value));
+                        }
+                        for (final String value : valuesInNoRule) {
+                            assertEquals(context + value, Collections.emptySet(), matches(machine, value));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_SecondOfTwoRulesWithSameNameAndOverlappingValuesIsDeleted_THEN_OnlyValuesOnlyInFirstStillMatch()
+            throws Exception {
+        for (final boolean isAdditionalNameStateReuse : asList(false, true)) {
+            for (final List<List<String>> addOrder : bothAddOrders()) {
+                final List<String> first = addOrder.get(0);
+                final List<String> second = addOrder.get(1);
+                final List<String> onlyInFirst = new ArrayList<>(first);
+                onlyInFirst.removeAll(second);
+                final List<String> onlyInSecond = new ArrayList<>(second);
+                onlyInSecond.removeAll(first);
+                final List<String> inBoth = new ArrayList<>(first);
+                inBoth.retainAll(second);
+                for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                    final Machine machine = newMachine(isAdditionalNameStateReuse);
+                    machine.addRule("r", ruleOfValues(first));
+                    machine.addRule("r", ruleOfValues(second));
+                    machine.deleteRule("r", ruleOfValues(second));
+
+                    final String context = "additional NameState reuse " + isAdditionalNameStateReuse
+                            + ", first rule has " + first.size() + " values, machine " + i;
+                    for (final String value : onlyInFirst) {
+                        assertEquals(context + ", value " + value, Collections.singleton("r"), matches(machine, value));
+                    }
+                    for (final String value : onlyInSecond) {
+                        assertEquals(context + ", value " + value, Collections.emptySet(), matches(machine, value));
+                    }
+                    for (final String value : inBoth) {
+                        assertEquals(context + ", value " + value, Collections.emptySet(), matches(machine, value));
+                    }
+                    machine.deleteRule("r", ruleOfValues(first));
+                    assertTrue(context + ", not empty after both deletes", machine.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_OrSubRulesAfterCommonFieldShareValues_THEN_ValueOfEachSubRuleMatches() throws Exception {
+        final String rule = "{\"source\": [\"x\"], \"$or\": [{\"t\": [1, 2, 3]}, {\"t\": [2, 3, 4]}]}";
+        forBothNameStateReuseModes((context, machine) -> {
+            machine.addRule("r", rule);
+            for (final int t : asList(1, 2, 3, 4)) {
+                assertEquals(context + ", t " + t, Collections.singletonList("r"),
+                        machine.rulesForJSONEvent("{\"source\": \"x\", \"t\": " + t + "}"));
+            }
+            assertEquals(context, Collections.emptyList(),
+                    machine.rulesForJSONEvent("{\"source\": \"x\", \"t\": 5}"));
+            assertEquals(context, Collections.emptyList(),
+                    machine.rulesForJSONEvent("{\"source\": \"y\", \"t\": 1}"));
+            machine.deleteRule("r", rule);
+            assertTrue(context, machine.isEmpty());
+        });
+    }
+
+    @Test
+    public void WHEN_RuleOfSameNameAndFirstValueIsDeleted_THEN_LastValueOnlyInOtherRuleStillMatches()
+            throws Exception {
+        forBothNameStateReuseModes((context, machine) -> {
+            machine.addRule("r", "{\"s\": [\"x\"], \"t\": [\"2\"]}");
+            machine.addRule("r", "{\"s\": [\"x\"], \"t\": [\"4\", \"2\"]}");
+
+            machine.deleteRule("r", "{\"s\": [\"x\"], \"t\": [\"2\"]}");
+            assertEquals(context, Collections.singletonList("r"),
+                    machine.rulesForJSONEvent("{\"s\": \"x\", \"t\": \"4\"}"));
+            assertEquals(context, Collections.emptyList(),
+                    machine.rulesForJSONEvent("{\"s\": \"x\", \"t\": \"2\"}"));
+
+            machine.deleteRule("r", "{\"s\": [\"x\"], \"t\": [\"4\", \"2\"]}");
+            assertTrue(context, machine.isEmpty());
+        });
+    }
+
+    @Test
+    public void WHEN_SubsetOfRuleIsAddedAgainAndDeleted_THEN_OnlyTheSubsetStopsMatching() throws Exception {
+        forBothNameStateReuseModes((context, machine) -> {
+            machine.addRule("r", "{\"a\": [\"1\", \"2\"], \"b\": [\"1\", \"2\"]}");
+            machine.addRule("r", "{\"a\": [\"1\"], \"b\": [\"2\"]}");
+
+            machine.deleteRule("r", "{\"a\": [\"1\"], \"b\": [\"2\"]}");
+            assertEquals(context, Collections.singletonList("r"),
+                    machine.rulesForJSONEvent("{\"a\": \"1\", \"b\": \"1\"}"));
+            assertEquals(context, Collections.singletonList("r"),
+                    machine.rulesForJSONEvent("{\"a\": \"2\", \"b\": \"1\"}"));
+            assertEquals(context, Collections.singletonList("r"),
+                    machine.rulesForJSONEvent("{\"a\": \"2\", \"b\": \"2\"}"));
+            assertEquals(context, Collections.emptyList(),
+                    machine.rulesForJSONEvent("{\"a\": \"1\", \"b\": \"2\"}"));
+
+            machine.deleteRule("r", "{\"a\": [\"1\", \"2\"], \"b\": [\"1\", \"2\"]}");
+            assertTrue(context, machine.isEmpty());
+        });
+    }
+
+    @Test
+    public void WHEN_SiblingSubRuleSharesLastValueAndOneIsDeleted_THEN_OtherStillMatches() throws Exception {
+        forBothNameStateReuseModes((context, machine) -> {
+            machine.addRule("r", "{\"a\": [\"1\"], \"b\": [\"1\"]}");
+            machine.addRule("r", "{\"a\": [\"2\"], \"b\": [\"1\"]}");
+
+            machine.deleteRule("r", "{\"a\": [\"1\"], \"b\": [\"1\"]}");
+            assertEquals(context, Collections.singletonList("r"),
+                    machine.rulesForJSONEvent("{\"a\": \"2\", \"b\": \"1\"}"));
+            assertEquals(context, Collections.emptyList(), machine.rulesForJSONEvent("{\"a\": \"1\", \"b\": \"1\"}"));
+
+            machine.deleteRule("r", "{\"a\": [\"2\"], \"b\": [\"1\"]}");
+            assertTrue(context, machine.isEmpty());
+        });
+    }
+
+    private static void forBothNameStateReuseModes(final MachineCheck check) throws Exception {
+        for (final boolean isAdditionalNameStateReuse : asList(false, true)) {
+            check.check("additional NameState reuse " + isAdditionalNameStateReuse,
+                    newMachine(isAdditionalNameStateReuse));
+        }
+    }
+
+    private interface MachineCheck {
+        void check(String context, Machine machine) throws Exception;
+    }
+
+    private static Machine newMachine(final boolean isAdditionalNameStateReuse) {
+        return Machine.builder().withAdditionalNameStateReuse(isAdditionalNameStateReuse).build();
+    }
+
+    private static List<List<List<String>>> bothAddOrders() {
+        return asList(asList(fewValues(), manyValues()), asList(manyValues(), fewValues()));
+    }
+
+    private static List<String> fewValues() {
+        return numberedValues(0, FEW_VALUE_COUNT);
+    }
+
+    private static List<String> manyValues() {
+        return numberedValues(FIRST_SHARED_VALUE, VALUE_COUNT);
+    }
+
+    private static List<String> allValues() {
+        return numberedValues(0, VALUE_COUNT);
+    }
+
+    private static List<String> numberedValues(final int from, final int to) {
+        final List<String> values = new ArrayList<>();
+        for (int i = from; i < to; i++) {
+            values.add("v" + i);
+        }
+        return values;
+    }
+
+    private static String ruleOfValues(final List<String> values) {
+        return "{\"a\": [\"" + String.join("\", \"", values) + "\"]}";
     }
 
     private static void assertReAddOfRuleWithTwoPatterns(final String reAddedRule, final String firstPattern,
