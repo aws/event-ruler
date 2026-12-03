@@ -1,9 +1,11 @@
 package software.amazon.event.ruler;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+
+import javax.annotation.Nullable;
 
 /**
  * This class stores context regarding a sub-rule.
@@ -46,24 +48,40 @@ public final class SubRuleContext {
      */
     static final class Generator {
 
-        private final Map<Object, Set<SubRuleContext>> nameToContext = new ConcurrentHashMap<>();
+        private final Map<Object, Map<SubRuleContext, PatternBox>> nameToSubRules = new ConcurrentHashMap<>();
         private long nextId;
 
-        public SubRuleContext generate(Object ruleName) {
-            SubRuleContext subRuleContext = new SubRuleContext(nextId++, ruleName);
-            nameToContext.computeIfAbsent(ruleName, k -> new HashSet<>()).add(subRuleContext);
+        SubRuleContext generate(final Object ruleName, final PatternBox box) {
+            final SubRuleContext subRuleContext = new SubRuleContext(nextId++, ruleName);
+            nameToSubRules.computeIfAbsent(ruleName, k -> new HashMap<>()).put(subRuleContext, box);
             return subRuleContext;
         }
 
-        public Set<SubRuleContext> getIdsGeneratedForName(Object ruleName) {
-            return nameToContext.get(ruleName);
+        @Nullable
+        Set<SubRuleContext> liveIdsOfName(final Object ruleName) {
+            final Map<SubRuleContext, PatternBox> subRules = nameToSubRules.get(ruleName);
+            return subRules == null ? null : subRules.keySet();
         }
 
-        /**
-         * Returns the number of distinct rule names that have been registered.
-         */
+        @Nullable
+        PatternBox getBox(final SubRuleContext subRule) {
+            final Map<SubRuleContext, PatternBox> subRules = nameToSubRules.get(subRule.getRuleName());
+            return subRules == null ? null : subRules.get(subRule);
+        }
+
+        void replaceBox(final SubRuleContext subRule, final PatternBox box) {
+            nameToSubRules.get(subRule.getRuleName()).put(subRule, box);
+        }
+
+        void retire(final SubRuleContext subRule) {
+            final Map<SubRuleContext, PatternBox> subRules = nameToSubRules.get(subRule.getRuleName());
+            if (subRules != null) {
+                subRules.remove(subRule);
+            }
+        }
+
         int getRuleCount() {
-            return nameToContext.size();
+            return nameToSubRules.size();
         }
     }
 }

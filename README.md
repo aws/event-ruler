@@ -744,24 +744,38 @@ name, given as a String.  Subsequent arguments provide the names and values,
 and may be given in any of the same ways as with `addRule()`.
 
 Note: This method (and also `addRule()`) is synchronized, so only one thread may
-be updating the machine at any point in time.
+be updating the machine at any point in time. A match that runs while `addRule()`
+or `deleteRule()` changes the machine can see a partly applied change. A match
+that starts after the call returns sees the result.
 
-The operation of this API can be subtle.  The Machine compiles the mapping
-of name/value patterns to Rule names into a finite automaton, but does not
-remember what patterns are mapped to a given Rule name. Thus, there is no
-requirement that the pattern in a `deleteRule()` exactly match that in the
-corresponding `addRule()`.  Ruler will look for matches to the name/value patterns
-and see if they give a match to a rule with the provided name, and if so
-remove them. Bear in mind that while performing `deleteRule()` calls that do not exactly
-match the corresponding `addRule()` calls will not fail and will not leave the
-machine in an inconsistent state, they may cause "garbage" to build up in the
-Machine.
+The operation of this API can be subtle. A rule name holds a set of value
+combinations. Each sub-rule that `addRule()` adds (one rule, or one branch of an
+`$or`) has fields, and each field has a list of patterns. The name holds every
+combination of one pattern per field. `deleteRule()` removes the combinations
+that it names from each sub-rule of the name that has the same fields. The
+other combinations stay, also when they come from the same `addRule()` call.
 
-A specific consequence is that if you have called `addRule()` multiple times with
-the same name but different patterns, as illustrated above in the *Rules and rule
-names* section, you would have to call `deleteRule()` the same number of times,
-with the same associated patterns, to remove all references to that rule name
-from the machine.
+For example, after `addRule("r", {"a": ["x", "y"], "b": ["1", "2"]})`, the call
+`deleteRule("r", {"a": ["x"], "b": ["2"]})` removes only a=x, b=2. The events
+`{"a": "x", "b": "1"}`, `{"a": "y", "b": "1"}` and `{"a": "y", "b": "2"}` still
+match.
+
+* A combination that two `addRule()` calls hold goes away with one `deleteRule()`
+  that names it.
+* A delete has an effect only on sub-rules with the same fields.
+* A delete compares patterns, not values: `{"prefix": "x"}` does not delete `"x"`.
+* To replace a rule, you can delete the old rule and then add the new rule. Then
+  the combinations that the two rules share do not match between the two calls.
+  If you add the new rule first and then delete the old rule, the delete also
+  removes the combinations that the two rules share.
+* A delete that names no combination of the name changes nothing. Thus, a
+  delete that you do again changes nothing.
+
+To do this, the Machine keeps the patterns of each sub-rule. A delete can split
+a sub-rule into smaller sub-rules. When `addRule()` adds a sub-rule that holds
+all the combinations of other sub-rules of the same name, the Machine removes
+those other sub-rules. The Machine does not join sub-rules in other ways. This
+changes the memory use, not the matches.
 
 ### rulesForEvent() / rulesForJSONEvent()
 
@@ -983,7 +997,7 @@ Events are processed at over 220K/second except for:
 
 ### Running the benchmarks
 
-Two matching-throughput harnesses are available; both operate on the same `citylots2` dataset and the same fourteen rule types. The complexity evaluator has its own pair of classes, described at the end of this section.
+Two matching-throughput harnesses are available. Both run the same `citylots2` rule types against the `citylots2` dataset. `Benchmarks` also runs combined rule sets (`PARTIAL_COMBO`, `COMBO`). `StableBenchmarks` also runs synthetic rule sets on synthetic events (`MULTI_BYTE_WILDCARD_EIC`, `PREFIX_EIC_THEN_EXACT`), which build machine shapes that no `citylots2` rule set builds. The complexity evaluator has its own pair of classes, described at the end of this section.
 
 **[`Benchmarks.java`](src/test/software/amazon/event/ruler/Benchmarks.java)** — single-shot per rule type. Fast, but JVM warmup cost makes single-pass variance between runs of the same code routinely hit 10-20%. Good for eyeballing a large change; not reliable for detecting small regressions.
 
@@ -1031,7 +1045,7 @@ The wrapper requires a clean working tree (it checks out both refs). Restores yo
 #### Running `StableBenchmarks` directly — advanced
 
 ```
-# Default: 3 warmup + 5 measure passes per rule type, all 14 rule types (~4 min)
+# Default: 3 warmup + 5 measure passes per rule type, all rule types (~4 min)
 mvn test -Dtest=StableBenchmarks -Druler.perf.run=true
 
 # Tighter error bars (~6 minutes)
@@ -1049,6 +1063,8 @@ mvn test -Dtest=StableBenchmarks -Druler.perf.run=true -Druler.perf.verbose=true
 mvn test -Dtest=StableBenchmarks -Druler.perf.run=true \
     -Druler.perf.csv=/tmp/ruler-perf.csv
 ```
+
+To run only `PREFIX_EIC_THEN_EXACT`, use `-Druler.perf.only=then_exact`. `only=exact` and `only=prefix` also select it.
 
 `StableBenchmarks` is gated off by default (`-Druler.perf.run=true` required) so it doesn't run in CI. For publication-grade numbers, use the [JMH benchmarks in `src/test/.../jmh/`](src/test/software/amazon/event/ruler/jmh) — those measure steady-state throughput under a full JMH harness.
 

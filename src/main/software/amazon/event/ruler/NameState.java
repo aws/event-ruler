@@ -33,9 +33,6 @@ class NameState {
     // Only used when Configuration is set for additionalNameStateReuse.
     private final Map<String, NameState> keyToNextNameState = new ConcurrentHashMap<>();
 
-    // All rules, both terminal and non-terminal, keyed by pattern, that led to this NameState.
-    private final Map<Patterns, Set<Object>> patternToRules = new ConcurrentHashMap<>();
-
     // All terminal sub-rule IDs, keyed by pattern, that led to this NameState.
     private final Map<Patterns, Set<SubRuleContext>> patternToTerminalSubRuleIds = new ConcurrentHashMap<>();
 
@@ -118,17 +115,23 @@ class NameState {
         return patternToNonTerminalSubRuleIds.get(pattern);
     }
 
+    Set<SubRuleContext> getSubRuleIdsForPattern(final Patterns pattern, final boolean isTerminal) {
+        return isTerminal ? getTerminalSubRuleIdsForPattern(pattern) : getNonTerminalSubRuleIdsForPattern(pattern);
+    }
+
+    boolean hasSubRule(final SubRuleContext subRuleId) {
+        return subRuleIdToCount.containsKey(subRuleId);
+    }
+
     /**
      * Delete a sub-rule to indicate that it no longer transitions to this NameState using the provided pattern.
      *
-     * @param rule The rule, which may have multiple sub-rules.
      * @param subRuleId The ID of the sub-rule.
      * @param pattern The pattern used by the sub-rule to transition to this NameState.
      * @param isTerminal True indicates that the sub-rule is using pattern to match on the final event field.
      * @return True if and only if the sub-rule was found and deleted.
      */
-    boolean deleteSubRule(final Object rule, final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        deleteFromPatternToSetMap(patternToRules, pattern, rule);
+    boolean deleteSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
         Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
         boolean deleted = deleteFromPatternToSetMap(patternToSubRules, pattern, subRuleId);
         if (deleted) {
@@ -170,7 +173,6 @@ class NameState {
     boolean isEmpty() {
         return  valueTransitions.isEmpty() &&
                 mustNotExistMatchers.isEmpty() &&
-                patternToRules.isEmpty() &&
                 patternToTerminalSubRuleIds.isEmpty() &&
                 patternToNonTerminalSubRuleIds.isEmpty() &&
                 subRuleIdToCount.isEmpty();
@@ -179,13 +181,11 @@ class NameState {
     /**
      * Add a sub-rule to indicate that it transitions to this NameState using the provided pattern.
      *
-     * @param rule The rule, which may have multiple sub-rules.
      * @param subRuleId The ID of the sub-rule.
      * @param pattern The pattern used by the sub-rule to transition to this NameState.
      * @param isTerminal True indicates that the sub-rule is using pattern to match on the final event field.
      */
-    void addSubRule(final Object rule, final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        addToPatternToSetMap(patternToRules, pattern, rule);
+    void addSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
         Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
         if (addToPatternToSetMap(patternToSubRules, pattern, subRuleId)) {
             subRuleIdToCount.compute(subRuleId, (k, count) -> count == null ? 1 : count + 1);
@@ -198,18 +198,6 @@ class NameState {
             ((Map<Patterns, Set>) map).put(pattern, new HashSet<>());
         }
         return ((Set) map.get(pattern)).add(setElement);
-    }
-
-    /**
-     * Determines whether this NameState contains the provided rule accessible via the provided pattern.
-     *
-     * @param rule The rule, which may have multiple sub-rules.
-     * @param pattern The pattern used by the rule to transition to this NameState.
-     * @return True indicates that this NameState the provided rule for the provided pattern.
-     */
-    boolean containsRule(final Object rule, final Patterns pattern) {
-        Set<Object> rules = patternToRules.get(pattern);
-        return rules != null && rules.contains(rule);
     }
 
     void addTransition(final String key, final ByteMachine to) {
@@ -351,7 +339,6 @@ class NameState {
                 "valueTransitions=" + valueTransitions +
                 ", mustNotExistMatchers=" + mustNotExistMatchers +
                 ", keyToNextNameState=" + keyToNextNameState +
-                ", patternToRules=" + patternToRules +
                 ", patternToTerminalSubRuleIds=" + patternToTerminalSubRuleIds +
                 ", patternToNonTerminalSubRuleIds=" + patternToNonTerminalSubRuleIds +
                 ", subRuleIdToCount=" + subRuleIdToCount +
