@@ -1341,6 +1341,50 @@ public class ByteMachineTest {
     }
 
     @Test
+    public void testFindAllPatternsFindsNameStateOfStarAlone() {
+        final ByteMachine cut = new ByteMachine();
+        final Patterns star = Patterns.wildcardMatch("*");
+        assertEquals(Collections.emptySet(), cut.findAllPatterns(star));
+
+        final NameState added = cut.addPattern(star);
+        cut.addPattern(Patterns.exactMatch("abc"));
+
+        assertEquals(Collections.singleton(added), cut.findAllPatterns(star));
+        assertEquals(Collections.emptySet(), cut.findAllPatterns(Patterns.anythingButWildcard("*")));
+        cut.deletePattern(star);
+        assertEquals(Collections.emptySet(), cut.findAllPatterns(star));
+    }
+
+    @Test
+    public void testDeletePatternRemovesAnythingButWildcardPatternOfStarAlone() {
+        final ByteMachine cut = new ByteMachine();
+        final Patterns anythingButStar = Patterns.anythingButWildcard("*");
+
+        final NameState added = cut.addPattern(anythingButStar);
+
+        assertEquals(Collections.singleton(added), cut.findAllPatterns(anythingButStar));
+        // The delete of another pattern with a star alone leaves the pattern.
+        cut.deletePattern(Patterns.anythingButWildcard(new HashSet<>(Arrays.asList("*", "a*b"))));
+        assertEquals(Collections.singleton(added), cut.findAllPatterns(anythingButStar));
+        cut.deletePattern(anythingButStar);
+        assertEquals(Collections.emptySet(), cut.findAllPatterns(anythingButStar));
+        assertTrue(cut.isEmpty());
+    }
+
+    @Test
+    public void testDeletePatternOfAnythingButWildcardPatternOfStarAloneWithoutStartStateMatch() {
+        final ByteMachine cut = new ByteMachine();
+        final Patterns exact = Patterns.exactMatch("abc");
+        final NameState added = cut.addPattern(exact);
+
+        cut.deletePattern(Patterns.anythingButWildcard("*"));
+
+        assertEquals(Collections.singleton(added), cut.findAllPatterns(exact));
+        cut.deletePattern(exact);
+        assertTrue(cut.isEmpty());
+    }
+
+    @Test
     public void testPrefixEqualsIgnoreCasePatternNonLetterCharacters() {
         String[] noMatches = new String[] { "", "2#$^sS我ŐaBc", "1#%^sS我ŐaBc", "1#$^sS大ŐaBc", "1#$^sS我ŏaBc" };
         testPatternPermutations(noMatches,

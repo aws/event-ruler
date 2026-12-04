@@ -181,14 +181,23 @@ class ByteMachine {
     }
 
     private void deleteAnythingButValuesSetPattern(AnythingButValuesSet pattern) {
-        pattern.getValues().forEach(value ->
-            deleteMatchStep(startState, 0, pattern, getParser().parse(pattern.type(), value)));
+        pattern.getValues().forEach(value -> {
+            final InputCharacter[] characters = getParser().parse(pattern.type(), value);
+            if (isWildcardAlone(characters)) {
+                // Only character is wildcard. Remove the start state match, if it is the match of the pattern.
+                if (startStateMatch != null && startStateMatch.getPattern().equals(pattern)) {
+                    startStateMatch = null;
+                }
+                return;
+            }
+            deleteMatchStep(startState, 0, pattern, characters);
+        });
     }
 
     private void deleteMatchPattern(ValuePatterns pattern) {
         final InputCharacter[] characters = getParser().parse(pattern.type(), pattern.pattern());
 
-        if (characters.length == 1 && isWildcard(characters[0])) {
+        if (isWildcardAlone(characters)) {
             // Only character is wildcard. Remove the start state match.
             startStateMatch = null;
             return;
@@ -470,8 +479,10 @@ class ByteMachine {
         // attempt to harvest the possible suffix match
         addSuffixMatch(val, transitionTo, failedAnythingButs);
 
-        if (startStateMatch != null) {
-            transitionTo.add(new NameStateWithPattern(startStateMatch.getNextNameState(), startStateMatch.getPattern()));
+        // The field is read once, so that the match that is added is the one that was tested for null.
+        final ByteMatch startMatch = startStateMatch;
+        if (startMatch != null) {
+            transitionTo.add(new NameStateWithPattern(startMatch.getNextNameState(), startMatch.getPattern()));
         }
 
         // we have to do old-school indexing rather than "for (byte b : val)" because there is some special-casing
@@ -1080,6 +1091,11 @@ class ByteMachine {
     }
 
     private Set<NameState> findAllMatchPattern(final InputCharacter[] characters, final Patterns pattern) {
+        if (isWildcardAlone(characters)) {
+            // Only character is wildcard. Its match is the start state match, which no transition leads to.
+            return startStateMatch != null && startStateMatch.getPattern().equals(pattern)
+                    ? Collections.singleton(startStateMatch.getNextNameState()) : Collections.emptySet();
+        }
         Set<SingleByteTransition> transitionsToProcess = new HashSet<>();
         transitionsToProcess.add(startState);
         final Set<ByteTransition> shortcutTransitions = new HashSet<>();
@@ -1526,7 +1542,7 @@ class ByteMachine {
         final int length = characters.length;
         NameState nameState = (nameStateCandidate == null) ? new NameState() : nameStateCandidate;
 
-        if (length == 1 && isWildcard(characters[0])) {
+        if (isWildcardAlone(characters)) {
             // Only character is '*'. Make the start state a match so empty input is matched.
             startStateMatch = new ByteMatch(pattern, nameState, false);
             return nameState;
@@ -2120,6 +2136,10 @@ class ByteMachine {
 
     private static boolean isWildcard(InputCharacter character) {
         return character.getType() == InputCharacterType.WILDCARD;
+    }
+
+    private static boolean isWildcardAlone(InputCharacter[] characters) {
+        return characters.length == 1 && isWildcard(characters[0]);
     }
 
     private static boolean isMultiByteSet(InputCharacter character) {
