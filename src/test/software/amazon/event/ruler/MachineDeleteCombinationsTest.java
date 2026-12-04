@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -595,26 +596,290 @@ public class MachineDeleteCombinationsTest {
     }
 
     @Test
-    public void WHEN_DeleteKeepsCombinationsThroughSameEntry_THEN_EntrySetIsNotReplaced() throws Exception {
+    public void WHEN_DeleteNamesPartOfSubRule_THEN_SetsOfSubRulesAreReplacedNotChanged() throws Exception {
         for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", TWO_FIELD_RULE);
             machine.addRule("r", TWO_FIELD_RULE);
-            final Set<SubRuleContext> liveSetAtX = nonTerminalSubRuleIdsAtFirstField(machine, "x");
-            assertNotNull(liveSetAtX);
+            final SubRuleContext subRuleOfR = machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next();
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, false, "x");
+            final Set<SubRuleContext> setAtY = subRuleIdsAt(machine, false, "y");
+            final Set<SubRuleContext> setAtY1 = subRuleIdsAt(machine, true, "y", "1");
+            final Set<SubRuleContext> setAtY2 = subRuleIdsAt(machine, true, "y", "2");
+            final Set<SubRuleContext> setBefore = new HashSet<>(setAtX);
+            assertEquals(2, setBefore.size());
 
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"]}");
 
-            assertSame(liveSetAtX, nonTerminalSubRuleIdsAtFirstField(machine, "x"));
-            assertFalse(liveSetAtX.isEmpty());
+            // The sub-rule of r leaves x, and a new sub-rule of r holds x and 1. A set that the delete changes is
+            // replaced, so a match that read it before the delete still reads it as it was. A set that the delete
+            // does not change stays the same object.
+            assertEquals(setBefore, setAtX);
+            assertEquals(setBefore, setAtY1);
+            assertFalse(subRuleIdsAt(machine, false, "x").contains(subRuleOfR));
+            assertEquals(2, subRuleIdsAt(machine, false, "x").size());
+            assertEquals(3, subRuleIdsAt(machine, true, "y", "1").size());
+            assertSame(setAtY, subRuleIdsAt(machine, false, "y"));
+            assertSame(setAtY2, subRuleIdsAt(machine, true, "y", "2"));
+            assertEquals(setBefore, setAtY);
+            assertEquals(setBefore, setAtY2);
+            assertEntriesArePathsOfSubRules(machine);
             machine.deleteRule("r", TWO_FIELD_RULE);
+            machine.deleteRule("q", TWO_FIELD_RULE);
             assertTrue(machine.isEmpty());
         }
     }
 
-    private static Set<SubRuleContext> nonTerminalSubRuleIdsAtFirstField(final Machine machine, final String value) {
-        final Patterns pattern = Patterns.exactMatch("\"" + value + "\"");
-        final Set<NameState> nextNameStates = machine.getStartState().getTransitionOn("a").findAllPatterns(pattern);
-        assertEquals(1, nextNameStates.size());
-        return nextNameStates.iterator().next().getNonTerminalSubRuleIdsForPattern(pattern);
+    @Test
+    public void WHEN_DeleteOfPartRemovesSubRuleWhoseRestAnotherSubRuleHolds_THEN_SetsOfSubRulesAreReplacedNotChanged()
+            throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            machine.addRule("r", TWO_FIELD_RULE);
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, false, "x");
+            assertEquals(1, setAtX.size());
+            final SubRuleContext subRule = setAtX.iterator().next();
+            final Set<SubRuleContext> setAtY = subRuleIdsAt(machine, false, "y");
+            final Set<SubRuleContext> setAtY2 = subRuleIdsAt(machine, true, "y", "2");
+            final Set<SubRuleContext> setAtYBefore = new HashSet<>(setAtY);
+            final Set<SubRuleContext> setAtY2Before = new HashSet<>(setAtY2);
+            assertTrue(setAtY.contains(subRule));
+            assertTrue(setAtY2.contains(subRule));
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+
+            // The other sub-rule of r holds the combinations of y that the sub-rule keeps, so the sub-rule is
+            // removed whole, although the delete names only a part of it.
+            assertEquals(setAtYBefore, setAtY);
+            assertEquals(setAtY2Before, setAtY2);
+            assertFalse(subRuleIdsAt(machine, false, "y").contains(subRule));
+            assertFalse(subRuleIdsAt(machine, true, "y", "2").contains(subRule));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("x", "2")));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("y", "2")));
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"x\", \"y\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesValueOfOneFieldRule_THEN_SetOfSubRulesOfValueIsReplacedNotChanged() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", "{\"a\": [\"x\", \"y\"]}");
+            machine.addRule("r", "{\"a\": [\"x\", \"y\"]}");
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, true, "x");
+            final Set<SubRuleContext> setAtY = subRuleIdsAt(machine, true, "y");
+            final Set<SubRuleContext> setBefore = new HashSet<>(setAtX);
+            assertEquals(2, setBefore.size());
+
+            machine.deleteRule("r", "{\"a\": [\"x\"]}");
+
+            // The sub-rule of r leaves x and keeps y, and no new sub-rule is made. The set of x that the machine
+            // held is as it was, and another set is in its place.
+            assertEquals(setBefore, setAtX);
+            assertEquals(1, subRuleIdsAt(machine, true, "x").size());
+            assertSame(setAtY, subRuleIdsAt(machine, true, "y"));
+            assertEquals(1, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+            assertEquals(only("q"), matches(machine, "{\"a\": \"x\"}"));
+            assertEquals(new HashSet<>(asList("q", "r")), matches(machine, "{\"a\": \"y\"}"));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"y\"]}");
+            machine.deleteRule("q", "{\"a\": [\"x\", \"y\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesEveryPatternOfSubRule_THEN_SetsOfSubRulesAreChangedNotReplaced() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", TWO_FIELD_RULE);
+            machine.addRule("r", TWO_FIELD_RULE);
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, false, "x");
+            final Set<SubRuleContext> setAtX1 = subRuleIdsAt(machine, true, "x", "1");
+            assertEquals(2, setAtX.size());
+            assertEquals(2, setAtX1.size());
+
+            machine.deleteRule("r", TWO_FIELD_RULE);
+
+            // The sets that the machine held are in their places, without the sub-rule of r.
+            assertSame(setAtX, subRuleIdsAt(machine, false, "x"));
+            assertSame(setAtX1, subRuleIdsAt(machine, true, "x", "1"));
+            assertEquals(machine.getSubRuleContextGenerator().liveIdsOfName("q"), setAtX);
+            assertEquals(machine.getSubRuleContextGenerator().liveIdsOfName("q"), setAtX1);
+            machine.deleteRule("q", TWO_FIELD_RULE);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsNoSubRuleOfItsName_THEN_SetsOfSubRulesAreChangedNotReplaced() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", TWO_FIELD_RULE);
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, false, "x");
+            final Set<SubRuleContext> setAtX1 = subRuleIdsAt(machine, true, "x", "1");
+            assertEquals(1, setAtX.size());
+            assertEquals(1, setAtX1.size());
+
+            machine.addRule("r", TWO_FIELD_RULE);
+
+            // The sets that the machine held are in their places, with the sub-rule of r.
+            assertSame(setAtX, subRuleIdsAt(machine, false, "x"));
+            assertSame(setAtX1, subRuleIdsAt(machine, true, "x", "1"));
+            assertEquals(2, setAtX.size());
+            assertEquals(2, setAtX1.size());
+            machine.deleteRule("r", TWO_FIELD_RULE);
+            machine.deleteRule("q", TWO_FIELD_RULE);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    private static final class RecordingNameState extends NameState {
+        private final Patterns recorded;
+        private final boolean isTerminalRecorded;
+        private final List<Integer> subRulesAddedByCall = new ArrayList<>();
+        private final List<Integer> subRulesDeletedByCall = new ArrayList<>();
+
+        RecordingNameState(final Patterns recorded) {
+            this(recorded, false);
+        }
+
+        RecordingNameState(final Patterns recorded, final boolean isTerminalRecorded) {
+            this.recorded = recorded;
+            this.isTerminalRecorded = isTerminalRecorded;
+        }
+
+        @Override
+        void addSubRulesToCopyOfSet(final Collection<SubRuleContext> subRuleIds, final Patterns pattern,
+                                    final boolean isTerminal) {
+            if (isTerminal == isTerminalRecorded && recorded.equals(pattern)) {
+                subRulesAddedByCall.add(subRuleIds.size());
+            }
+            super.addSubRulesToCopyOfSet(subRuleIds, pattern, isTerminal);
+        }
+
+        @Override
+        boolean deleteSubRulesFromCopyOfSet(final Collection<SubRuleContext> subRuleIds, final Patterns pattern,
+                                            final boolean isTerminal) {
+            if (isTerminal == isTerminalRecorded && recorded.equals(pattern)) {
+                subRulesDeletedByCall.add(subRuleIds.size());
+            }
+            return super.deleteSubRulesFromCopyOfSet(subRuleIds, pattern, isTerminal);
+        }
+    }
+
+    // Makes the value x of the field a lead to a NameState that records the calls on the set of x. The rule q puts
+    // the field into the machine first.
+    private static RecordingNameState recordingNameStateOfX(final Machine machine) throws Exception {
+        final Patterns x = Patterns.exactMatch("\"x\"");
+        final RecordingNameState nameState = new RecordingNameState(x);
+        machine.addRule("q", "{\"a\": [\"z\"]}");
+        assertSame(nameState, machine.getStartState().getTransitionOn("a").addPattern(x, nameState));
+        return nameState;
+    }
+
+    @Test
+    public void WHEN_DeleteOfPartPutsSeveralNewSubRulesBehindOneValue_THEN_OneCallPutsThemOnSetOfValue()
+            throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            final RecordingNameState nameStateOfX = recordingNameStateOfX(machine);
+            machine.addRule("r", THREE_FIELD_RULE);
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+
+            // Two new sub-rules of r hold x: one with 2, and one with 1 and q. One call puts both on the set of x.
+            assertEquals(Collections.singletonList(2), nameStateOfX.subRulesAddedByCall);
+            assertThreeFieldRuleHolds(machine, values -> !values.equals(asList("x", "1", "p")));
+            machine.deleteRule("r", THREE_FIELD_RULE);
+            machine.deleteRule("q", "{\"a\": [\"z\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteOfPartPutsSeveralNewSubRulesBehindOneValueOfLastField_THEN_OneCallPutsThemOnSetOfValue()
+            throws Exception {
+        final Patterns x = Patterns.exactMatch("\"x\"");
+        final Patterns one = Patterns.exactMatch("\"1\"");
+        final Patterns two = Patterns.exactMatch("\"2\"");
+        final Patterns q = Patterns.exactMatch("\"q\"");
+        final String ruleOfS = "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"], \"c\": [\"z\"]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            // The rule s puts x, and behind it 1 and 2, into the machine first. The value q of the field c then
+            // leads on from them to a NameState that records the calls on the terminal set of q.
+            machine.addRule("s", ruleOfS);
+            final NameState afterX = machine.getStartState().getTransitionOn("a").findAllPatterns(x).iterator().next();
+            final NameState afterOne = afterX.getTransitionOn("b").findAllPatterns(one).iterator().next();
+            assertSame(afterOne, afterX.getTransitionOn("b").findAllPatterns(two).iterator().next());
+            final RecordingNameState nameStateOfQ = new RecordingNameState(q, true);
+            assertSame(nameStateOfQ, afterOne.getTransitionOn("c").addPattern(q, nameStateOfQ));
+            machine.addRule("r", THREE_FIELD_RULE);
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+
+            // Two new sub-rules of r hold x with q: one with 2, and one with 1. One call puts both on the set of q.
+            assertEquals(Collections.singletonList(2), nameStateOfQ.subRulesAddedByCall);
+            assertThreeFieldRuleHolds(machine, values -> !values.equals(asList("x", "1", "p")));
+            machine.deleteRule("r", THREE_FIELD_RULE);
+            machine.deleteRule("s", ruleOfS);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSeveralSubRulesBehindOneValue_THEN_SetOfValueIsCopiedOnce() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            final RecordingNameState nameStateOfX = recordingNameStateOfX(machine);
+            for (final String b : asList("1", "2", "3")) {
+                machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"" + b + "\"]}");
+            }
+
+            machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\", \"3\"]}");
+
+            // The oldest sub-rule of r takes the patterns of the add. One call takes the two others off the set of x.
+            assertEquals(1, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+            assertEquals(Collections.singletonList(2), nameStateOfX.subRulesDeletedByCall);
+            for (final String b : asList("1", "2", "3")) {
+                assertEquals(only("r"), matches(machine, twoFieldEvent("x", b)));
+            }
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            machine.deleteRule("q", "{\"a\": [\"z\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSeveralSubRulesBehindOneValueOfLastField_THEN_OneCallTakesThemOffSetOfValue()
+            throws Exception {
+        final Patterns z = Patterns.exactMatch("\"z\"");
+        final String ruleOfQ = "{\"a\": [\"1\", \"2\", \"3\"], \"b\": [\"y\"]}";
+        final String whole = "{\"a\": [\"1\", \"2\", \"3\"], \"b\": [\"z\"]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            // The rule q puts 1, 2 and 3 into the machine first, so that the three lead to one NameState. The value
+            // z of the field b then leads on from it to a NameState that records the calls on the terminal set of z.
+            machine.addRule("q", ruleOfQ);
+            final ByteMachine matcherOfA = machine.getStartState().getTransitionOn("a");
+            final NameState afterOne = matcherOfA.findAllPatterns(Patterns.exactMatch("\"1\"")).iterator().next();
+            assertSame(afterOne, matcherOfA.findAllPatterns(Patterns.exactMatch("\"2\"")).iterator().next());
+            assertSame(afterOne, matcherOfA.findAllPatterns(Patterns.exactMatch("\"3\"")).iterator().next());
+            final RecordingNameState nameStateOfZ = new RecordingNameState(z, true);
+            assertSame(nameStateOfZ, afterOne.getTransitionOn("b").addPattern(z, nameStateOfZ));
+            for (final String a : asList("1", "2", "3")) {
+                machine.addRule("r", "{\"a\": [\"" + a + "\"], \"b\": [\"z\"]}");
+            }
+            assertEquals(3, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+
+            machine.addRule("r", whole);
+
+            // The oldest sub-rule of r takes the patterns of the add. One call takes the two others off the set of z.
+            assertEquals(1, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+            assertEquals(Collections.singletonList(2), nameStateOfZ.subRulesDeletedByCall);
+            for (final String a : asList("1", "2", "3")) {
+                assertEquals(only("r"), matches(machine, twoFieldEvent(a, "z")));
+            }
+            machine.deleteRule("r", whole);
+            machine.deleteRule("q", ruleOfQ);
+            assertTrue(machine.isEmpty());
+        }
     }
 
     @Test
@@ -817,6 +1082,41 @@ public class MachineDeleteCombinationsTest {
         for (int i = 0; i < count; i++) {
             machine.addRule("p", "{\"f\": [\"v\"]}");
             machine.deleteRule("p", "{\"f\": [\"v\"]}");
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSubRulesOfName_THEN_SetsOfSubRulesAreReplacedNotChanged() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", TWO_FIELD_RULE);
+            machine.addRule("r", TWO_FIELD_RULE);
+            final SubRuleContext oldest = machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next();
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+            final Set<SubRuleContext> setAtX = subRuleIdsAt(machine, false, "x");
+            final Set<SubRuleContext> setAtY = subRuleIdsAt(machine, false, "y");
+            final Set<SubRuleContext> setAtY1 = subRuleIdsAt(machine, true, "y", "1");
+            final Set<SubRuleContext> setAtY2 = subRuleIdsAt(machine, true, "y", "2");
+            final Set<SubRuleContext> setAtXBefore = new HashSet<>(setAtX);
+            final Set<SubRuleContext> setAtYBefore = new HashSet<>(setAtY);
+            final Set<SubRuleContext> setAtY2Before = new HashSet<>(setAtY2);
+            assertEquals(2, setAtXBefore.size());
+            assertFalse(setAtXBefore.contains(oldest));
+            assertEquals(3, setAtY2Before.size());
+
+            machine.addRule("r", TWO_FIELD_RULE);
+
+            // A set that held the sub-rule that the delete made, or that the first sub-rule came to, is as it was,
+            // and another set is in its place. A set that the add does not change stays the same object.
+            assertEquals(setAtXBefore, setAtX);
+            assertTrue(subRuleIdsAt(machine, false, "x").contains(oldest));
+            assertEquals(setAtY2Before, setAtY2);
+            assertEquals(2, subRuleIdsAt(machine, true, "y", "2").size());
+            assertSame(setAtY, subRuleIdsAt(machine, false, "y"));
+            assertSame(setAtY1, subRuleIdsAt(machine, true, "y", "1"));
+            assertEquals(setAtYBefore, setAtY);
+            machine.deleteRule("r", TWO_FIELD_RULE);
+            machine.deleteRule("q", TWO_FIELD_RULE);
+            assertTrue(machine.isEmpty());
         }
     }
 

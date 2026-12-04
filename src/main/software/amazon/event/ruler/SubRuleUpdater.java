@@ -100,6 +100,9 @@ final class SubRuleUpdater {
     // two blocks share a combination, and no block holds a combination that the delete names. The sub-rule stays on
     // the transitions of its first block, and each later block becomes a new sub-rule of the same rule name. A
     // sub-rule that does not keep its first block is deleted whole.
+    // A delete that names every pattern of the sub-rule changes sets of sub-rules in place: a copy of each set would
+    // cost such a delete the number of sub-rules that share its values. Any other delete from the sub-rule changes
+    // none in place, so that a concurrent match reads each set as it was or as it is after the change.
     private void deleteFromSubRule(final Object ruleName,
                                    final SubRuleContext subRuleId,
                                    final List<String> keys,
@@ -132,6 +135,7 @@ final class SubRuleUpdater {
 
         // Every block is read from the transitions of the sub-rule before the sub-rule leaves any of them.
         final Map<String, List<Patterns>> block = new HashMap<>(patterns);
+        final Map<PatternTransition, List<SubRuleContext>>[] newSubRuleIds = new Map[keys.size()];
         int firstBlockKeyIndex = -1;
         boolean keepsFirstBlock = false;
         for (int i = 0; i < keys.size(); i++) {
@@ -154,15 +158,21 @@ final class SubRuleUpdater {
                 final Set<PatternTransition>[] blockTransitions = getTransitions(subRuleId, keys, block, lookup);
                 if (isKept(ruleName, subRuleId, blockTransitions)) {
                     // The new sub-rule has the rule name object of the sub-rule, and not the equal one of the delete.
-                    addSubRule(subRuleContextGenerator.generate(subRuleId.getRuleName(), keys, block),
-                            blockTransitions);
+                    fileUnderTransitions(
+                            subRuleContextGenerator.generate(subRuleId.getRuleName(), keys, block), blockTransitions,
+                            newSubRuleIds);
                 }
             }
             block.put(key, named.get(key));
         }
+        // The new sub-rules go on their transitions together, so that a set that several of them go on is copied
+        // once.
+        addSubRulesToCopiesOfSets(newSubRuleIds);
 
         if (firstBlockKeyIndex < 0 || !keepsFirstBlock) {
-            removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patterns, lookup), lookup, deletedKeys);
+            // Only a delete that names every pattern of the sub-rule changes sets of sub-rules in place.
+            removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patterns, lookup), firstBlockKeyIndex >= 0,
+                    lookup, deletedKeys);
             subRuleContextGenerator.retire(subRuleId);
             return;
         }
@@ -170,7 +180,7 @@ final class SubRuleUpdater {
         // not have, and nothing changes on the transitions that it has.
         final List<Patterns> keptPatterns = notNamed.get(keys.get(firstBlockKeyIndex));
         removeSubRule(subRuleId, keys, getTransitionsToLeave(subRuleId, keys, firstBlockKeyIndex, named, keptPatterns,
-                patterns, lookup), lookup, deletedKeys);
+                patterns, lookup), true, lookup, deletedKeys);
         subRuleContextGenerator.setPatterns(subRuleId, firstBlockKeyIndex, keptPatterns);
     }
 
@@ -242,16 +252,43 @@ final class SubRuleUpdater {
     }
 
     // Takes a sub-rule off transitions, those of the later keys first, and deletes each pattern that no NameState it
-    // leads to still references.
+    // leads to still references. With isSetReplaced, no set of sub-rules is changed in place.
     private void removeSubRule(final SubRuleContext subRuleId,
                                final List<String> keys,
                                final Set<PatternTransition>[] transitionsForEachKey,
+                               final boolean isSetReplaced,
                                final NameStateLookup lookup,
                                final List<String> deletedKeys) {
+        final Collection<SubRuleContext> subRuleIds = Collections.singleton(subRuleId);
         for (int i = keys.size() - 1; i >= 0; i--) {
             final boolean isTerminal = i + 1 == keys.size();
             for (final PatternTransition transition : transitionsForEachKey[i]) {
-                transition.getNextNameState().deleteSubRule(subRuleId, transition.getPattern(), isTerminal);
+                if (isSetReplaced) {
+                    transition.getNextNameState().deleteSubRulesFromCopyOfSet(subRuleIds, transition.getPattern(),
+                            isTerminal);
+                } else {
+                    transition.getNextNameState().deleteSubRule(subRuleId, transition.getPattern(), isTerminal);
+                }
+                deletePatternThatNoNameStateReferences(transition, keys.get(i), lookup, deletedKeys);
+            }
+        }
+    }
+
+    // Takes sub-rules off their transitions as removeSubRule does: for each key and transition, the sub-rules that
+    // leave it. No set of sub-rules is changed in place.
+    private void removeSubRulesFromCopiesOfSets(
+            final Map<PatternTransition, List<SubRuleContext>>[] subRuleIdsForEachKey, final List<String> keys,
+            final NameStateLookup lookup, final List<String> deletedKeys) {
+        for (int i = keys.size() - 1; i >= 0; i--) {
+            if (subRuleIdsForEachKey[i] == null) {
+                continue;
+            }
+            final boolean isTerminal = i + 1 == keys.size();
+            for (final Map.Entry<PatternTransition, List<SubRuleContext>> entry
+                    : subRuleIdsForEachKey[i].entrySet()) {
+                final PatternTransition transition = entry.getKey();
+                transition.getNextNameState().deleteSubRulesFromCopyOfSet(entry.getValue(), transition.getPattern(),
+                        isTerminal);
                 deletePatternThatNoNameStateReferences(transition, keys.get(i), lookup, deletedKeys);
             }
         }
@@ -268,6 +305,39 @@ final class SubRuleUpdater {
             if (isTransitionRemoved) {
                 deletedKeys.add(key);
                 state.removeNextNameState(key);
+            }
+        }
+    }
+
+    // Files a sub-rule under each of its transitions, for each key, in maps of the caller. The machine does not
+    // change.
+    private static void fileUnderTransitions(
+            final SubRuleContext subRuleId, final Set<PatternTransition>[] transitionsForEachKey,
+            final Map<PatternTransition, List<SubRuleContext>>[] subRuleIdsForEachKey) {
+        for (int i = 0; i < transitionsForEachKey.length; i++) {
+            if (subRuleIdsForEachKey[i] == null) {
+                subRuleIdsForEachKey[i] = new HashMap<>();
+            }
+            for (final PatternTransition transition : transitionsForEachKey[i]) {
+                subRuleIdsForEachKey[i].computeIfAbsent(transition, k -> new ArrayList<>()).add(subRuleId);
+            }
+        }
+    }
+
+    // Puts sub-rules on the next NameState of their transitions: for each key and transition, the sub-rules that it
+    // gains. One copy with them takes the place of each set of sub-rules that gains some of them.
+    private static void addSubRulesToCopiesOfSets(
+            final Map<PatternTransition, List<SubRuleContext>>[] subRuleIdsForEachKey) {
+        for (int i = 0; i < subRuleIdsForEachKey.length; i++) {
+            if (subRuleIdsForEachKey[i] == null) {
+                continue;
+            }
+            final boolean isTerminal = i + 1 == subRuleIdsForEachKey.length;
+            for (final Map.Entry<PatternTransition, List<SubRuleContext>> entry
+                    : subRuleIdsForEachKey[i].entrySet()) {
+                final PatternTransition transition = entry.getKey();
+                transition.getNextNameState().addSubRulesToCopyOfSet(entry.getValue(), transition.getPattern(),
+                        isTerminal);
             }
         }
     }
@@ -326,7 +396,7 @@ final class SubRuleUpdater {
             final List<SubRuleContext> heldSubRuleIds =
                     findSubRulesHeldBy(ruleName, keys, patterns, transitionsForEachKey);
             if (heldSubRuleIds.isEmpty()) {
-                addSubRule(subRuleContextGenerator.generate(ruleName, keys, patterns), transitionsForEachKey);
+                addSubRule(subRuleContextGenerator.generate(ruleName, keys, patterns), transitionsForEachKey, false);
             } else {
                 widenOldestSubRule(heldSubRuleIds, keys, patterns, transitionsForEachKey, deletedKeys);
             }
@@ -482,9 +552,9 @@ final class SubRuleUpdater {
     // patterns, and the others are removed. The rule name holds the same combinations as if the sub-rule had been
     // added beside them.
     // The oldest sub-rule stays on its transitions, with its rule name object, and every set of sub-rules that holds
-    // it holds it throughout. A concurrent match of a combination that only one of the others held can miss the
-    // rule name: it can read that sub-rule for one key and, once the sub-rule is removed, the oldest one for a
-    // later key.
+    // it holds it throughout. No set of sub-rules that already exists is changed in place. A concurrent match of a
+    // combination that only one of the others held can miss the rule name: it can read that sub-rule for one key
+    // and, once the sub-rule is removed, the oldest one for a later key.
     private void widenOldestSubRule(final List<SubRuleContext> heldSubRuleIds,
                                     final List<String> keys,
                                     final Map<String, List<Patterns>> patterns,
@@ -497,29 +567,44 @@ final class SubRuleUpdater {
             }
         }
         subRuleContextGenerator.setPatterns(oldest, keys, patterns);
-        addSubRule(oldest, transitionsForEachKey);
+        addSubRule(oldest, transitionsForEachKey, true);
         final NameStateLookup lookup = new NameStateLookup();
-        // One of the others can be the last sub-rule behind a NameState that the sub-rule to add does not lead to,
-        // of a pattern that leads to several. A key that only such a NameState used is then no longer used.
+        final Map<PatternTransition, List<SubRuleContext>>[] otherSubRuleIds = new Map[keys.size()];
         for (final SubRuleContext subRuleId : heldSubRuleIds) {
             if (!subRuleId.equals(oldest)) {
                 final Map<String, List<Patterns>> patternsOfSubRule = new HashMap<>();
                 for (int i = 0; i < keys.size(); i++) {
                     patternsOfSubRule.put(keys.get(i), subRuleContextGenerator.getPatterns(subRuleId, i));
                 }
-                removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patternsOfSubRule, lookup), lookup,
-                        deletedKeys);
+                fileUnderTransitions(subRuleId, getTransitions(subRuleId, keys, patternsOfSubRule, lookup),
+                        otherSubRuleIds);
+            }
+        }
+        // One of the others can be the last sub-rule behind a NameState that the sub-rule to add does not lead to,
+        // of a pattern that leads to several. A key that only such a NameState used is then no longer used.
+        removeSubRulesFromCopiesOfSets(otherSubRuleIds, keys, lookup, deletedKeys);
+        for (final SubRuleContext subRuleId : heldSubRuleIds) {
+            if (!subRuleId.equals(oldest)) {
                 subRuleContextGenerator.retire(subRuleId);
             }
         }
     }
 
-    // Puts a sub-rule on the next NameState of each of its transitions.
-    private void addSubRule(final SubRuleContext subRuleId, final Set<PatternTransition>[] transitionsForEachKey) {
+    // Puts a sub-rule on the next NameState of each of its transitions. With isSetReplaced, a copy with the sub-rule
+    // takes the place of each set of sub-rules that gains it.
+    private void addSubRule(final SubRuleContext subRuleId,
+                            final Set<PatternTransition>[] transitionsForEachKey,
+                            final boolean isSetReplaced) {
+        final Collection<SubRuleContext> subRuleIds = Collections.singleton(subRuleId);
         for (int i = 0; i < transitionsForEachKey.length; i++) {
             final boolean isTerminal = i + 1 == transitionsForEachKey.length;
             for (final PatternTransition transition : transitionsForEachKey[i]) {
-                transition.getNextNameState().addSubRule(subRuleId, transition.getPattern(), isTerminal);
+                if (isSetReplaced) {
+                    transition.getNextNameState().addSubRulesToCopyOfSet(subRuleIds, transition.getPattern(),
+                            isTerminal);
+                } else {
+                    transition.getNextNameState().addSubRule(subRuleId, transition.getPattern(), isTerminal);
+                }
             }
         }
     }

@@ -773,8 +773,10 @@ match.
 
 To do this, the Machine keeps the patterns of each sub-rule. A delete can split
 a sub-rule into smaller sub-rules, at most one for each field. Its time grows
-with the number of fields and with the number of sub-rules of the name. When
-`addRule()` adds a sub-rule that holds all the combinations of other
+with the number of fields and with the number of sub-rules of the name. A
+delete that removes only part of a sub-rule also takes time in the
+number of sub-rules, of any rule name, that share values with that sub-rule.
+When `addRule()` adds a sub-rule that holds all the combinations of other
 sub-rules of the same name, one sub-rule can take the place of them. The
 Machine does not join sub-rules in other ways.
 
