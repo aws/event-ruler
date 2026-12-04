@@ -1067,7 +1067,7 @@ class ByteMachine {
     }
 
     // Returns EVERY NameState the anything-but pattern leads to. A shared anything-but transition can
-    // produce one NameState per sub-rule branch, and the delete path (GenericMachine.deleteStep) must
+    // produce one NameState per sub-rule branch, and the delete path must
     // visit all of them; collapsing to a single NameState strands the others (issue #259). This mirrors
     // the value-pattern union semantics of findAllMatchPattern.
     private Set<NameState> findAnythingButPattern(AnythingBut pattern) {

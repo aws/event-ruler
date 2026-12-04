@@ -39,9 +39,6 @@ class NameState {
     // All non-terminal sub-rule IDs, keyed by pattern, that led to this NameState.
     private final Map<Patterns, Set<SubRuleContext>> patternToNonTerminalSubRuleIds = new ConcurrentHashMap<>();
 
-    // All sub-rule IDs mapped to the number of times that sub-rule has been added to this NameState.
-    private final Map<SubRuleContext, Integer> subRuleIdToCount = new ConcurrentHashMap<>();
-
     ByteMachine getTransitionOn(final String token) {
         return valueTransitions.get(token);
     }
@@ -119,10 +116,6 @@ class NameState {
         return isTerminal ? getTerminalSubRuleIdsForPattern(pattern) : getNonTerminalSubRuleIdsForPattern(pattern);
     }
 
-    boolean hasSubRule(final SubRuleContext subRuleId) {
-        return subRuleIdToCount.containsKey(subRuleId);
-    }
-
     /**
      * Delete a sub-rule to indicate that it no longer transitions to this NameState using the provided pattern.
      *
@@ -132,30 +125,16 @@ class NameState {
      * @return True if and only if the sub-rule was found and deleted.
      */
     boolean deleteSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
-        boolean deleted = deleteFromPatternToSetMap(patternToSubRules, pattern, subRuleId);
-        if (deleted) {
-            Integer count = subRuleIdToCount.get(subRuleId);
-            if (count == 1) {
-                subRuleIdToCount.remove(subRuleId);
-            } else {
-                subRuleIdToCount.put(subRuleId, count - 1);
-            }
+        final Map<Patterns, Set<SubRuleContext>> patternToSubRuleIds = getPatternToSubRuleIds(isTerminal);
+        final Set<SubRuleContext> subRuleIdsOfPattern = patternToSubRuleIds.get(pattern);
+        if (subRuleIdsOfPattern == null) {
+            return false;
         }
-        return deleted;
-    }
-
-    private static boolean deleteFromPatternToSetMap(final Map<Patterns, ?> map, final Patterns pattern,
-                                                     final Object setElement) {
-        boolean deleted = false;
-        Set<?> set = (Set<?>) map.get(pattern);
-        if (set != null) {
-            deleted = set.remove(setElement);
-            if (set.isEmpty()) {
-                map.remove(pattern);
-            }
+        final boolean isDeleted = subRuleIdsOfPattern.remove(subRuleId);
+        if (subRuleIdsOfPattern.isEmpty()) {
+            patternToSubRuleIds.remove(pattern);
         }
-        return deleted;
+        return isDeleted;
     }
 
     void removeTransition(String name) {
@@ -174,8 +153,7 @@ class NameState {
         return  valueTransitions.isEmpty() &&
                 mustNotExistMatchers.isEmpty() &&
                 patternToTerminalSubRuleIds.isEmpty() &&
-                patternToNonTerminalSubRuleIds.isEmpty() &&
-                subRuleIdToCount.isEmpty();
+                patternToNonTerminalSubRuleIds.isEmpty();
     }
 
     /**
@@ -186,18 +164,11 @@ class NameState {
      * @param isTerminal True indicates that the sub-rule is using pattern to match on the final event field.
      */
     void addSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
-        if (addToPatternToSetMap(patternToSubRules, pattern, subRuleId)) {
-            subRuleIdToCount.compute(subRuleId, (k, count) -> count == null ? 1 : count + 1);
-        }
+        getPatternToSubRuleIds(isTerminal).computeIfAbsent(pattern, k -> new HashSet<>()).add(subRuleId);
     }
 
-    private static boolean addToPatternToSetMap(final Map<Patterns, ?> map, final Patterns pattern,
-                                                final Object setElement) {
-        if (!map.containsKey(pattern)) {
-            ((Map<Patterns, Set>) map).put(pattern, new HashSet<>());
-        }
-        return ((Set) map.get(pattern)).add(setElement);
+    private Map<Patterns, Set<SubRuleContext>> getPatternToSubRuleIds(final boolean isTerminal) {
+        return isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
     }
 
     void addTransition(final String key, final ByteMachine to) {
@@ -341,7 +312,6 @@ class NameState {
                 ", keyToNextNameState=" + keyToNextNameState +
                 ", patternToTerminalSubRuleIds=" + patternToTerminalSubRuleIds +
                 ", patternToNonTerminalSubRuleIds=" + patternToNonTerminalSubRuleIds +
-                ", subRuleIdToCount=" + subRuleIdToCount +
                 '}';
     }
 }

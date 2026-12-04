@@ -9,9 +9,7 @@ import java.util.Set;
 
 import static java.util.Arrays.asList;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
 
 public class NameStateTest {
 
@@ -120,22 +118,6 @@ public class NameStateTest {
                 nameState.getSubRuleIdsForPattern(Patterns.exactMatch("a"), false));
         assertNull(nameState.getSubRuleIdsForPattern(Patterns.exactMatch("b"), true));
         assertNull(nameState.getSubRuleIdsForPattern(Patterns.exactMatch("b"), false));
-    }
-
-    @Test
-    public void testHasSubRuleUntilItsLastPatternIsDeleted() {
-        NameState nameState = new NameState();
-        assertFalse(nameState.hasSubRule(c1));
-        nameState.addSubRule(c1, Patterns.exactMatch("a"), false);
-        nameState.addSubRule(c1, Patterns.exactMatch("b"), false);
-        nameState.addSubRule(c2, Patterns.exactMatch("a"), true);
-
-        nameState.deleteSubRule(c1, Patterns.exactMatch("a"), false);
-        assertTrue(nameState.hasSubRule(c1));
-
-        nameState.deleteSubRule(c1, Patterns.exactMatch("b"), false);
-        assertFalse(nameState.hasSubRule(c1));
-        assertTrue(nameState.hasSubRule(c2));
     }
 
     @Test

@@ -707,7 +707,7 @@ values are the list of possible matches; using the example above, there would
 be a key named `detail.state` whose value would be the list containing
 `"initializing"` and `"running"`.
 
-Note: This method (and also `deleteRule()`) is synchronized, so only one thread
+Note: Only one thread
 may be updating the machine at any point in time.
 
 #### Rules and rule names
@@ -743,7 +743,7 @@ This is a mirror-image of `addRule()`; in each case the first argument is the ru
 name, given as a String.  Subsequent arguments provide the names and values,
 and may be given in any of the same ways as with `addRule()`.
 
-Note: This method (and also `addRule()`) is synchronized, so only one thread may
+Note: Only one thread may
 be updating the machine at any point in time. A match that runs while `addRule()`
 or `deleteRule()` changes the machine can see a partly applied change. A match
 that starts after the call returns sees the result.
@@ -772,10 +772,11 @@ match.
   delete that you do again changes nothing.
 
 To do this, the Machine keeps the patterns of each sub-rule. A delete can split
-a sub-rule into smaller sub-rules. When `addRule()` adds a sub-rule that holds
-all the combinations of other sub-rules of the same name, the Machine removes
-those other sub-rules. The Machine does not join sub-rules in other ways. This
-changes the memory use, not the matches.
+a sub-rule into smaller sub-rules, at most one for each field. Its time grows
+with the number of fields and with the number of sub-rules of the name. When
+`addRule()` adds a sub-rule that holds all the combinations of other
+sub-rules of the same name, one sub-rule can take the place of them. The
+Machine does not join sub-rules in other ways.
 
 ### rulesForEvent() / rulesForJSONEvent()
 

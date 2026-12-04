@@ -5,22 +5,20 @@ import java.io.InputStream;
 import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 import javax.annotation.Nonnull;
 
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JsonNode;
+
 
 /**
  *  Represents a state machine used to match name/value patterns to rules.
@@ -30,8 +28,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  *  ConcurrentHashMap and ConcurrentSkipListSet are used so that writer and readers can be in tables
  *  simultaneously. So all changes the writer made could be synced to and viable by all readers (in other threads).
  *  A match that runs while addRule or deleteRule changes the machine can see a partly applied change, e.g. a
- *  half-built rule. This has no side impact on rulesForEvent, because each step of routing checks the next State and
- *  the transition map before it moves forward. A match that starts after the call returns sees the result.
+ *  half-built rule. A match that starts after the call returns sees the result.
  *
  *  T is a type representing a Rule name, it should be an immutable class.
  */
@@ -64,6 +61,11 @@ public class GenericMachine<T> {
      * Generate context for a sub-rule that can be passed through relevant methods.
      */
     private final SubRuleContext.Generator subRuleContextGenerator = new SubRuleContext.Generator();
+
+    /**
+     * Adds and deletes the sub-rules of this machine.
+     */
+    private final SubRuleUpdater subRuleUpdater = new SubRuleUpdater(startState, subRuleContextGenerator);
 
     @Deprecated
     public GenericMachine() {
@@ -219,9 +221,22 @@ public class GenericMachine<T> {
      */
     public void addPatternRule(final T name, final Map<String, List<Patterns>> namevals) {
         checkRuleSize(name, namevals);
-        final PatternBox box = PatternBox.forAdd(name, namevals);
+
+        // clone namevals for ruler use.
+        Map<String, List<Patterns>> namePatterns = new HashMap<>();
+        for (final Map.Entry<String, List<Patterns>> nameVal : namevals.entrySet()) {
+            if (nameVal.getValue().isEmpty()) {
+                throw new IllegalArgumentException("Rule '" + name + "' has an empty pattern list for field '"
+                        + nameVal.getKey() + "'");
+            }
+            namePatterns.put(nameVal.getKey(), nameVal.getValue().stream().map(p -> (Patterns)(p.clone())).
+                    collect(Collectors.toList()));
+        }
+
+        final ArrayList<String> keys = new ArrayList<>(namePatterns.keySet());
+        Collections.sort(keys);
         synchronized(this) {
-            addSubRule(name, box);
+            addStep(keys, namePatterns, name);
         }
     }
 
@@ -245,24 +260,22 @@ public class GenericMachine<T> {
      * @param namevals names and values which make up the rule
      */
     public void deletePatternRule(final T name, final Map<String, List<Patterns>> namevals) {
-        deletePatternRules(name, Collections.singletonList(namevals));
+        checkRuleSize(name, namevals);
+        final List<String> keys = new ArrayList<>(namevals.keySet());
+        Collections.sort(keys);
+        synchronized(this) {
+            checkAndDeleteUsedFields(subRuleUpdater.deleteCombinations(name, keys, namevals));
+        }
     }
 
+    // The size of every alternative is checked before one is deleted, so that a delete that is refused for its size
+    // deletes nothing. Each alternative then goes through deletePatternRule(), which a subclass may override.
     private void deletePatternRules(final T name, final List<Map<String, List<Patterns>>> subRules) {
-        final List<PatternBox.Lookup> deletes = new ArrayList<>(subRules.size());
         for (final Map<String, List<Patterns>> namevals : subRules) {
             checkRuleSize(name, namevals);
-            PatternBox.Lookup.forDelete(namevals).ifPresent(deletes::add);
         }
-        if (deletes.isEmpty()) {
-            return;
-        }
-        synchronized(this) {
-            final List<String> deletedKeys = new ArrayList<>();
-            for (final PatternBox.Lookup deleted : deletes) {
-                deleteCombinations(name, deleted, deletedKeys);
-            }
-            checkAndDeleteUsedFields(deletedKeys);
+        for (final Map<String, List<Patterns>> namevals : subRules) {
+            deletePatternRule(name, namevals);
         }
     }
 
@@ -275,266 +288,6 @@ public class GenericMachine<T> {
         deletePatternRule(name, patternMap);
     }
 
-    private void deleteCombinations(final T name, final PatternBox.Lookup deleted, final List<String> deletedKeys) {
-        for (final SubRuleContext held : candidateSubRules(name, deleted)) {
-            final PatternBox heldBox = subRuleContextGenerator.getBox(held);
-            if (deleted.namesEveryCombinationOf(heldBox)) {
-                unregisterEverythingFrom(getStartState(), 0, heldBox, held, deletedKeys);
-                subRuleContextGenerator.retire(held);
-            } else {
-                deleted.splitWhenNamingPartOf(heldBox).ifPresent(
-                        split -> registerRestBeforeUnregisteringHeld(name, deleted, held, heldBox, split, deletedKeys));
-            }
-        }
-    }
-
-    private void registerRestBeforeUnregisteringHeld(final T name, final PatternBox.Lookup deleted,
-                                                     final SubRuleContext held, final PatternBox heldBox,
-                                                     final PatternBox.Split split, final List<String> deletedKeys) {
-        for (final PatternBox restBox : split.rest()) {
-            if (!isCoveredBySubRuleThatDeleteDoesNotChange(name, restBox, held, deleted)) {
-                copyEntriesOfSubRule(getStartState(), 0, restBox, held, subRuleContextGenerator.generate(name, restBox));
-            }
-        }
-        unregisterLostPatternsAtPivot(heldBox, split, held, deletedKeys);
-        subRuleContextGenerator.replaceBox(held, split.kept());
-    }
-
-    private Collection<SubRuleContext> candidateSubRules(final T name, final PatternBox.Lookup deleted) {
-        final Set<SubRuleContext> subRulesOfName = subRuleContextGenerator.liveIdsOfName(name);
-        if (subRulesOfName == null) {
-            return Collections.emptyList();
-        }
-        if (hasNoMoreSubRulesThanFirstFieldPatterns(subRulesOfName, deleted)) {
-            return copyOfAllSubRulesOfName(subRulesOfName);
-        }
-        return subRulesAtEveryEntryOfDelete(subRulesOfName, deleted);
-    }
-
-    private static boolean hasNoMoreSubRulesThanFirstFieldPatterns(final Set<SubRuleContext> subRulesOfName,
-                                                                   final PatternBox.Lookup deleted) {
-        return subRulesOfName.size() <= deleted.patterns(0).size();
-    }
-
-    private static Collection<SubRuleContext> copyOfAllSubRulesOfName(final Set<SubRuleContext> subRulesOfName) {
-        return new ArrayList<>(subRulesOfName);
-    }
-
-    private Collection<SubRuleContext> subRulesAtEveryEntryOfDelete(final Set<SubRuleContext> subRulesOfName,
-                                                                   final PatternBox.Lookup deleted) {
-        final List<List<Set<SubRuleContext>>> subRuleIdsForEachKey = subRuleIdsAtEntriesOfDelete(deleted);
-        if (subRuleIdsForEachKey.isEmpty()) {
-            return Collections.emptyList();
-        }
-        final int fewestKeyIndex = fewestEntriesKeyIndex(subRuleIdsForEachKey);
-        final Set<SubRuleContext> candidates = new HashSet<>();
-        for (final Set<SubRuleContext> subRuleIds : subRuleIdsForEachKey.get(fewestKeyIndex)) {
-            for (final SubRuleContext subRuleId : subRuleIds) {
-                if (subRulesOfName.contains(subRuleId)
-                        && isAtEntryOfEveryKey(subRuleId, subRuleIdsForEachKey, fewestKeyIndex)) {
-                    candidates.add(subRuleId);
-                }
-            }
-        }
-        return candidates;
-    }
-
-    private static int fewestEntriesKeyIndex(final List<List<Set<SubRuleContext>>> subRuleIdsForEachKey) {
-        int fewestKeyIndex = 0;
-        int fewestCount = Integer.MAX_VALUE;
-        for (int keyIndex = 0; keyIndex < subRuleIdsForEachKey.size(); keyIndex++) {
-            int count = 0;
-            for (final Set<SubRuleContext> subRuleIds : subRuleIdsForEachKey.get(keyIndex)) {
-                count += subRuleIds.size();
-            }
-            if (count < fewestCount) {
-                fewestCount = count;
-                fewestKeyIndex = keyIndex;
-            }
-        }
-        return fewestKeyIndex;
-    }
-
-    private List<List<Set<SubRuleContext>>> subRuleIdsAtEntriesOfDelete(final PatternBox.Lookup deleted) {
-        final List<List<Set<SubRuleContext>>> subRuleIdsForEachKey = new ArrayList<>(deleted.keyCount());
-        Set<NameState> states = Collections.singleton(getStartState());
-        for (int keyIndex = 0; keyIndex < deleted.keyCount(); keyIndex++) {
-            final String key = deleted.key(keyIndex);
-            final boolean isTerminal = keyIndex + 1 == deleted.keyCount();
-            final List<Set<SubRuleContext>> subRuleIdsForKey = new ArrayList<>();
-            final Set<NameState> nextStates = new HashSet<>();
-            for (final NameState state : states) {
-                for (final Patterns pattern : deleted.patterns(keyIndex)) {
-                    for (final NameState nextNameState : nextNameStates(state, key, pattern)) {
-                        final Set<SubRuleContext> subRuleIds =
-                                nextNameState.getSubRuleIdsForPattern(pattern, isTerminal);
-                        if (subRuleIds != null) {
-                            subRuleIdsForKey.add(subRuleIds);
-                            nextStates.add(nextNameState);
-                        }
-                    }
-                }
-            }
-            if (subRuleIdsForKey.isEmpty()) {
-                return Collections.emptyList();
-            }
-            subRuleIdsForEachKey.add(subRuleIdsForKey);
-            states = nextStates;
-        }
-        return subRuleIdsForEachKey;
-    }
-
-    private static boolean isAtEntryOfEveryKey(final SubRuleContext subRuleId,
-                                               final List<List<Set<SubRuleContext>>> subRuleIdsForEachKey,
-                                               final int keyIndexToSkip) {
-        for (int keyIndex = 0; keyIndex < subRuleIdsForEachKey.size(); keyIndex++) {
-            if (keyIndex != keyIndexToSkip && !isInAny(subRuleId, subRuleIdsForEachKey.get(keyIndex))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isInAny(final SubRuleContext subRuleId, final List<Set<SubRuleContext>> subRuleIdSets) {
-        for (final Set<SubRuleContext> subRuleIds : subRuleIdSets) {
-            if (subRuleIds.contains(subRuleId)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean isCoveredBySubRuleThatDeleteDoesNotChange(final T name, final PatternBox restBox,
-                                                              final SubRuleContext held,
-                                                              final PatternBox.Lookup deleted) {
-        for (final SubRuleContext subRule : subRuleIdsAtFewestFirstFieldEntry(restBox, held)) {
-            if (Objects.equals(name, subRule.getRuleName())) {
-                final PatternBox box = subRuleContextGenerator.getBox(subRule);
-                if (box != null && !deleted.namesCombinationOf(box) && box.contains(restBox)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private Set<SubRuleContext> subRuleIdsAtFewestFirstFieldEntry(final PatternBox box, final SubRuleContext held) {
-        final List<Set<SubRuleContext>> subRuleIdSets = new ArrayList<>();
-        final boolean isTerminal = box.isTerminal(0);
-        visitEntriesOfSubRule(getStartState(), 0, box, held, (nameState, pattern) ->
-                subRuleIdSets.add(nameState.getSubRuleIdsForPattern(pattern, isTerminal)));
-        Set<SubRuleContext> fewest = Collections.emptySet();
-        for (final Set<SubRuleContext> subRuleIds : subRuleIdSets) {
-            if (fewest.isEmpty() || subRuleIds.size() < fewest.size()) {
-                fewest = subRuleIds;
-            }
-        }
-        return fewest;
-    }
-
-    private void copyEntriesOfSubRule(final NameState state, final int keyIndex, final PatternBox box,
-                                      final SubRuleContext source, final SubRuleContext target) {
-        final boolean isTerminal = box.isTerminal(keyIndex);
-        final Set<NameState> nameStatesOfSource = visitEntriesOfSubRule(state, keyIndex, box, source,
-                (nameState, pattern) -> nameState.addSubRule(target, pattern, isTerminal));
-        if (!isTerminal) {
-            for (final NameState nextNameState : nameStatesOfSource) {
-                copyEntriesOfSubRule(nextNameState, keyIndex + 1, box, source, target);
-            }
-        }
-    }
-
-    private static Set<NameState> visitEntriesOfSubRule(final NameState state, final int keyIndex,
-                                                        final PatternBox box, final SubRuleContext subRule,
-                                                        final BiConsumer<NameState, Patterns> visitor) {
-        final String key = box.key(keyIndex);
-        final boolean isTerminal = box.isTerminal(keyIndex);
-        final Set<NameState> nameStatesOfSubRule = new HashSet<>();
-        for (int patternIndex = 0; patternIndex < box.patternCount(keyIndex); patternIndex++) {
-            final Patterns pattern = box.pattern(keyIndex, patternIndex);
-            for (final NameState nextNameState : nextNameStates(state, key, pattern)) {
-                if (holdsSubRule(nextNameState, pattern, isTerminal, subRule)) {
-                    visitor.accept(nextNameState, pattern);
-                    nameStatesOfSubRule.add(nextNameState);
-                }
-            }
-        }
-        return nameStatesOfSubRule;
-    }
-
-    private static boolean holdsSubRule(final NameState nameState, final Patterns pattern, final boolean isTerminal,
-                                        final SubRuleContext subRule) {
-        final Set<SubRuleContext> subRuleIds = nameState.getSubRuleIdsForPattern(pattern, isTerminal);
-        return subRuleIds != null && subRuleIds.contains(subRule);
-    }
-
-    private void unregisterLostPatternsAtPivot(final PatternBox heldBox, final PatternBox.Split split,
-                                               final SubRuleContext held, final List<String> deletedKeys) {
-        unregister(getStartState(), 0, heldBox, split.pivot(), split.heldWithLostPatternsAtPivot(), held,
-                deletedKeys);
-    }
-
-    private void unregisterEverythingFrom(final NameState state, final int keyIndex, final PatternBox box,
-                                          final SubRuleContext subRule, final List<String> deletedKeys) {
-        unregister(state, keyIndex, box, keyIndex, box, subRule, deletedKeys);
-    }
-
-    private void unregister(final NameState state, final int keyIndex, final PatternBox box, final int pivot,
-                            final PatternBox lost, final SubRuleContext subRule, final List<String> deletedKeys) {
-        if (keyIndex < pivot) {
-            for (final NameState nextNameState : visitEntriesOfSubRule(state, keyIndex, box, subRule,
-                    (nameState, pattern) -> { })) {
-                unregister(nextNameState, keyIndex + 1, box, pivot, lost, subRule, deletedKeys);
-            }
-            return;
-        }
-        final List<Set<NameState>> nextNameStatesOfLost = new ArrayList<>(lost.patternCount(keyIndex));
-        final Set<NameState> nameStatesThatLostSubRule =
-                removeLostEntries(state, keyIndex, lost, subRule, nextNameStatesOfLost);
-        if (!box.isTerminal(keyIndex)) {
-            for (final NameState nextNameState : nameStatesThatLostSubRule) {
-                if (!nextNameState.hasSubRule(subRule)) {
-                    unregisterEverythingFrom(nextNameState, keyIndex + 1, box, subRule, deletedKeys);
-                }
-            }
-        }
-        deleteUnusedPatterns(state, keyIndex, lost, nextNameStatesOfLost, deletedKeys);
-    }
-
-    private Set<NameState> removeLostEntries(final NameState state, final int keyIndex, final PatternBox lost,
-                                             final SubRuleContext subRule,
-                                             final List<Set<NameState>> nextNameStatesOfLost) {
-        final String key = lost.key(keyIndex);
-        final boolean isTerminal = lost.isTerminal(keyIndex);
-        final Set<NameState> nameStatesThatLostSubRule = new HashSet<>();
-        for (int patternIndex = 0; patternIndex < lost.patternCount(keyIndex); patternIndex++) {
-            final Patterns pattern = lost.pattern(keyIndex, patternIndex);
-            final Set<NameState> nextNameStates = nextNameStates(state, key, pattern);
-            nextNameStatesOfLost.add(nextNameStates);
-            for (final NameState nextNameState : nextNameStates) {
-                if (nextNameState.deleteSubRule(subRule, pattern, isTerminal)) {
-                    nameStatesThatLostSubRule.add(nextNameState);
-                }
-            }
-        }
-        return nameStatesThatLostSubRule;
-    }
-
-    private void deleteUnusedPatterns(final NameState state, final int keyIndex, final PatternBox lost,
-                                      final List<Set<NameState>> nextNameStatesOfLost,
-                                      final List<String> deletedKeys) {
-        final String key = lost.key(keyIndex);
-        for (int patternIndex = 0; patternIndex < lost.patternCount(keyIndex); patternIndex++) {
-            final Patterns pattern = lost.pattern(keyIndex, patternIndex);
-            final Set<NameState> nextNameStates = nextNameStatesOfLost.get(patternIndex);
-            if (!nextNameStates.isEmpty() && noNameStateContainsPattern(nextNameStates, pattern)
-                    && deletePattern(state, key, pattern)) {
-                deletedKeys.add(key);
-                state.removeNextNameState(key);
-            }
-        }
-    }
-
     static Set<NameState> nextNameStates(final NameState state, final String key, final Patterns pattern) {
         if (isNamePattern(pattern)) {
             final NameMatcher<NameState> nameMatcher = state.getKeyTransitionOn(key);
@@ -545,7 +298,7 @@ public class GenericMachine<T> {
         return byteMachine == null ? Collections.emptySet() : byteMachine.findAllPatterns(pattern);
     }
 
-    private boolean noNameStateContainsPattern(final Set<NameState> nameStates, final Patterns pattern) {
+    static boolean noNameStateContainsPattern(final Set<NameState> nameStates, final Patterns pattern) {
         for (NameState nameState : nameStates) {
             if (doesNameStateContainPattern(nameState, pattern)) {
                 return false;
@@ -554,7 +307,7 @@ public class GenericMachine<T> {
         return true;
     }
 
-    private boolean doesNameStateContainPattern(final NameState nameState, final Patterns pattern) {
+    private static boolean doesNameStateContainPattern(final NameState nameState, final Patterns pattern) {
         return nameState.getTerminalPatterns().contains(pattern) ||
                 nameState.getNonTerminalPatterns().contains(pattern);
     }
@@ -568,7 +321,7 @@ public class GenericMachine<T> {
      * @param pattern The pattern to delete.
      * @return True if and only if transition from parent NameState was removed.
      */
-    private boolean deletePattern(final NameState parentNameState, final String key, Patterns pattern) {
+    static boolean deletePattern(final NameState parentNameState, final String key, Patterns pattern) {
         if (isNamePattern(pattern)) {
             NameMatcher<NameState> nameMatcher = parentNameState.getKeyTransitionOn(key);
             nameMatcher.deletePattern(pattern);
@@ -695,148 +448,45 @@ public class GenericMachine<T> {
         }
     }
 
-    private void addSubRule(final T name, final PatternBox box) {
-        final List<String> addedKeys = new ArrayList<>();
-        final Set<NameStateWithPattern>[] nameStatesForEachKey = new Set[box.keyCount()];
-        addStep(getStartState(), box, 0, addedKeys, nameStatesForEachKey);
-        if (!isCoveredBySubRuleOfSameName(name, box, nameStatesForEachKey)) {
-            final SubRuleContext context = subRuleContextGenerator.generate(name, box);
-            for (int i = 0; i < box.keyCount(); i++) {
-                for (final NameStateWithPattern nameStateWithPattern : nameStatesForEachKey[i]) {
-                    nameStateWithPattern.getNameState().addSubRule(context, nameStateWithPattern.getPattern(),
-                            box.isTerminal(i));
-                }
-            }
-            retireSubRulesThatBoxContains(name, box, context, nameStatesForEachKey[0]);
-        }
+    private void addStep(final List<String> keys,
+                         final Map<String, List<Patterns>> patterns,
+                         final T ruleName) {
+        List<String> addedKeys = new ArrayList<>();
+        final Set<PatternTransition>[] transitionsForEachKey = new Set[keys.size()];
+        addStep(getStartState(), keys, 0, patterns, addedKeys, transitionsForEachKey);
+        checkAndDeleteUsedFields(
+                subRuleUpdater.addCombinations(ruleName, keys, patterns, transitionsForEachKey));
         addIntoUsedFields(addedKeys);
-    }
-
-    private void retireSubRulesThatBoxContains(final T name, final PatternBox box, final SubRuleContext added,
-                                               final Set<NameStateWithPattern> firstFieldNameStates) {
-        final List<SubRuleContext> contained = new ArrayList<>();
-        for (final SubRuleContext subRule : sameNameSubRulesAtEntries(name, box, firstFieldNameStates)) {
-            if (!subRule.equals(added) && box.contains(subRuleContextGenerator.getBox(subRule))) {
-                contained.add(subRule);
-            }
-        }
-        if (contained.isEmpty()) {
-            return;
-        }
-        final List<String> deletedKeys = new ArrayList<>();
-        for (final SubRuleContext subRule : contained) {
-            unregisterEverythingFrom(getStartState(), 0, subRuleContextGenerator.getBox(subRule), subRule,
-                    deletedKeys);
-            subRuleContextGenerator.retire(subRule);
-        }
-        checkAndDeleteUsedFields(deletedKeys);
-    }
-
-    private Collection<SubRuleContext> sameNameSubRulesAtEntries(final T name, final PatternBox box,
-                                                                 final Set<NameStateWithPattern> firstFieldNameStates) {
-        final Set<SubRuleContext> subRulesOfName = subRuleContextGenerator.liveIdsOfName(name);
-        if (subRulesOfName.size() == 1) {
-            return Collections.emptyList();
-        }
-        final List<Set<SubRuleContext>> subRuleIdSets = new ArrayList<>(firstFieldNameStates.size());
-        int subRuleIdCount = 0;
-        for (final NameStateWithPattern nameStateWithPattern : firstFieldNameStates) {
-            final Set<SubRuleContext> subRuleIds = getSubRuleIds(nameStateWithPattern, box.isTerminal(0));
-            subRuleIdSets.add(subRuleIds);
-            subRuleIdCount += subRuleIds.size();
-        }
-        if (subRulesOfName.size() <= subRuleIdCount) {
-            return new ArrayList<>(subRulesOfName);
-        }
-        final Set<SubRuleContext> sameNameSubRules = new HashSet<>();
-        for (final Set<SubRuleContext> subRuleIds : subRuleIdSets) {
-            for (final SubRuleContext subRuleId : subRuleIds) {
-                if (Objects.equals(name, subRuleId.getRuleName())) {
-                    sameNameSubRules.add(subRuleId);
-                }
-            }
-        }
-        return sameNameSubRules;
-    }
-
-    private boolean isCoveredBySubRuleOfSameName(final T name, final PatternBox box,
-                                                 final Set<NameStateWithPattern>[] nameStatesForEachKey) {
-        final Set<SubRuleContext> subRuleIdsOfSameName = subRuleContextGenerator.liveIdsOfName(name);
-        if (subRuleIdsOfSameName == null) {
-            return false;
-        }
-        final Set<SubRuleContext> candidateSubRuleIds = subRuleIdsOfSameName.size() == 1 ? subRuleIdsOfSameName
-                : getFewestSubRuleIds(subRuleIdsOfSameName, box, nameStatesForEachKey);
-        for (final SubRuleContext subRuleId : candidateSubRuleIds) {
-            if (subRuleIdsOfSameName.contains(subRuleId)
-                    && isOnEveryNameState(subRuleId, box, nameStatesForEachKey)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Set<SubRuleContext> getFewestSubRuleIds(final Set<SubRuleContext> subRuleIdsOfSameName,
-                                                           final PatternBox box,
-                                                           final Set<NameStateWithPattern>[] nameStatesForEachKey) {
-        Set<SubRuleContext> fewestSubRuleIds = subRuleIdsOfSameName;
-        for (int i = 0; i < nameStatesForEachKey.length; i++) {
-            for (final NameStateWithPattern nameStateWithPattern : nameStatesForEachKey[i]) {
-                final Set<SubRuleContext> subRuleIds = getSubRuleIds(nameStateWithPattern, box.isTerminal(i));
-                if (subRuleIds == null) {
-                    return Collections.emptySet();
-                }
-                if (subRuleIds.size() < fewestSubRuleIds.size()) {
-                    fewestSubRuleIds = subRuleIds;
-                }
-            }
-        }
-        return fewestSubRuleIds;
-    }
-
-    private static boolean isOnEveryNameState(final SubRuleContext subRuleId, final PatternBox box,
-                                              final Set<NameStateWithPattern>[] nameStatesForEachKey) {
-        for (int i = 0; i < nameStatesForEachKey.length; i++) {
-            for (final NameStateWithPattern nameStateWithPattern : nameStatesForEachKey[i]) {
-                final Set<SubRuleContext> subRuleIds = getSubRuleIds(nameStateWithPattern, box.isTerminal(i));
-                if (subRuleIds == null || !subRuleIds.contains(subRuleId)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private static Set<SubRuleContext> getSubRuleIds(final NameStateWithPattern nameStateWithPattern,
-                                                     final boolean isTerminal) {
-        return nameStateWithPattern.getNameState().getSubRuleIdsForPattern(nameStateWithPattern.getPattern(),
-                isTerminal);
     }
 
     /**
      * Add a step, meaning keys and patterns, to the provided NameState.
      *
      * @param state NameState to add the step to.
+     * @param keys All keys of the rule.
      * @param keyIndex The current index for keys.
+     * @param patterns Map of key to patterns.
      * @param addedKeys Pass in an empty list - this tracks keys that have been added.
+     * @param transitionsForEachKey Pass in array of length keys.size() - this tracks the transitions of each key.
      */
     private void addStep(final NameState state,
-                         final PatternBox box,
+                         final List<String> keys,
                          final int keyIndex,
+                         final Map<String, List<Patterns>> patterns,
                          final List<String> addedKeys,
-                         final Set<NameStateWithPattern>[] nameStatesForEachKey) {
+                         final Set<PatternTransition>[] transitionsForEachKey) {
 
-        final String key = box.key(keyIndex);
+        final String key = keys.get(keyIndex);
         ByteMachine byteMachine = state.getTransitionOn(key);
         NameMatcher<NameState> nameMatcher = state.getKeyTransitionOn(key);
 
-        if (byteMachine == null && hasValuePatterns(box, keyIndex)) {
+        if (byteMachine == null && hasValuePatterns(patterns.get(key))) {
             byteMachine = new ByteMachine();
             state.addTransition(key, byteMachine);
             addedKeys.add(key);
         }
 
-        if (nameMatcher == null && hasKeyPatterns(box, keyIndex)) {
+        if (nameMatcher == null && hasKeyPatterns(patterns.get(key))) {
             nameMatcher = createNameMatcher();
             state.addKeyTransition(key, nameMatcher);
             addedKeys.add(key);
@@ -853,43 +503,43 @@ public class GenericMachine<T> {
             }
         }
 
-        Set<NameState> nameStates = new HashSet<>();
-        if (nameStatesForEachKey[keyIndex] == null) {
-            nameStatesForEachKey[keyIndex] = new HashSet<>();
-        }
-        for (int patternIndex = 0; patternIndex < box.patternCount(keyIndex); patternIndex++) {
-            final Patterns pattern = box.pattern(keyIndex, patternIndex);
+        final List<Patterns> patternsForKey = patterns.get(key);
+        final List<NameState> nextStates = new ArrayList<>(patternsForKey.size());
+        for (Patterns pattern : patternsForKey) {
             if (isNamePattern(pattern)) {
                 lastNextState = nameMatcher.addPattern(pattern, lastNextState == null ? new NameState() : lastNextState);
             } else {
                 lastNextState = byteMachine.addPattern(pattern, lastNextState);
             }
-            nameStates.add(lastNextState);
-            nameStatesForEachKey[keyIndex].add(new NameStateWithPattern(lastNextState, pattern));
+            nextStates.add(lastNextState);
         }
 
-        if (!box.isTerminal(keyIndex)) {
-            for (final NameState nameState : nameStates) {
-                addStep(nameState, box, keyIndex + 1, addedKeys, nameStatesForEachKey);
+        // PatternTransition refuses a null next NameState. The transitions are made after the loop above, when every
+        // pattern of the key is in its matcher, and before a sub-rule is put on any NameState.
+        Set<NameState> nameStates = new HashSet<>();
+        if (transitionsForEachKey[keyIndex] == null) {
+            transitionsForEachKey[keyIndex] = new HashSet<>();
+        }
+        for (int i = 0; i < patternsForKey.size(); i++) {
+            transitionsForEachKey[keyIndex].add(
+                    new PatternTransition(state, patternsForKey.get(i), nextStates.get(i)));
+            nameStates.add(nextStates.get(i));
+        }
+
+        final int nextKeyIndex = keyIndex + 1;
+        if (nextKeyIndex < keys.size()) {
+            for (NameState nameState : nameStates) {
+                addStep(nameState, keys, nextKeyIndex, patterns, addedKeys, transitionsForEachKey);
             }
         }
     }
 
-    private static boolean hasValuePatterns(final PatternBox box, final int keyIndex) {
-        return hasPatternOfKind(box, keyIndex, false);
+    private boolean hasValuePatterns(List<Patterns> patterns) {
+        return patterns.stream().anyMatch(p -> !isNamePattern(p));
     }
 
-    private static boolean hasKeyPatterns(final PatternBox box, final int keyIndex) {
-        return hasPatternOfKind(box, keyIndex, true);
-    }
-
-    private static boolean hasPatternOfKind(final PatternBox box, final int keyIndex, final boolean isNamePattern) {
-        for (int patternIndex = 0; patternIndex < box.patternCount(keyIndex); patternIndex++) {
-            if (isNamePattern(box.pattern(keyIndex, patternIndex)) == isNamePattern) {
-                return true;
-            }
-        }
-        return false;
+    private boolean hasKeyPatterns(List<Patterns> patterns) {
+        return patterns.stream().anyMatch(GenericMachine::isNamePattern);
     }
 
     private static boolean isNamePattern(final Patterns pattern) {

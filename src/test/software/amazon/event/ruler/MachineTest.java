@@ -2759,7 +2759,6 @@ public class MachineTest {
         machine.addRule("r1", rule1a);
         assertEquals(79, machine.approximateObjectCount(10000));
 
-        // Adding rule with terminal key having superset of values will be treated as new rule and increase count
         machine.addRule("r1", rule1b);
         assertEquals(90, machine.approximateObjectCount(10000));
         assertEquals(Collections.singletonList("r1"), machine.rulesForJSONEvent("{\"a\": 1, \"b\": 7}"));
@@ -2774,7 +2773,6 @@ public class MachineTest {
         machine.addRule("r1", rule1a);
         assertEquals(79, machine.approximateObjectCount(10000));
 
-        // Adding rule with non-terminal key having superset of values will be treated as new rule and increase count
         machine.addRule("r1", rule1b);
         assertEquals(90, machine.approximateObjectCount(10000));
         assertEquals(Collections.singletonList("r1"), machine.rulesForJSONEvent("{\"a\": 7, \"b\": 4}"));

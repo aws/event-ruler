@@ -9,44 +9,59 @@ import java.util.Objects;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 final class SubRuleInvariants {
 
     private SubRuleInvariants() { }
 
-    static void assertEntriesArePathsOfBoxes(final GenericMachine<?> machine, final Collection<?> ruleNames,
-                                             final String context) {
+    /**
+     * Checks that the machine has an entry of a sub-rule exactly where the patterns of the sub-rule lead, and that
+     * the generator counts exactly the given rule names that it has registered and exactly their sub-rules.
+     *
+     * @param machine the machine
+     * @param ruleNames every rule name that the machine may hold
+     * @param keys every key that a rule of the machine may have
+     * @param context a text for the failure message
+     */
+    static void assertEntriesArePathsOfSubRules(final GenericMachine<?> machine, final Collection<?> ruleNames,
+                                                final Collection<String> keys, final String context) {
         final SubRuleContext.Generator generator = machine.getSubRuleContextGenerator();
-        final Set<Entry> entriesOfBoxes = new HashSet<>();
-        final Set<String> keysOfBoxes = new HashSet<>();
-        final Set<Patterns> patternsOfBoxes = new HashSet<>();
-        int namesWithSubRules = 0;
+        final Set<Entry> entriesOfSubRules = new HashSet<>();
+        final Set<Patterns> patternsOfSubRules = new HashSet<>();
+        int registeredNames = 0;
+        int subRuleCount = 0;
         for (final Object ruleName : ruleNames) {
             final Set<SubRuleContext> subRules = generator.liveIdsOfName(ruleName);
             if (subRules == null) {
                 continue;
             }
-            namesWithSubRules++;
+            registeredNames++;
+            subRuleCount += subRules.size();
             for (final SubRuleContext subRule : subRules) {
-                final PatternBox box = generator.getBox(subRule);
-                addPaths(machine.getStartState(), 0, box, subRule, entriesOfBoxes, context);
-                for (int keyIndex = 0; keyIndex < box.keyCount(); keyIndex++) {
-                    keysOfBoxes.add(box.key(keyIndex));
-                    patternsOfBoxes.addAll(patternsOf(box, keyIndex));
+                addPaths(generator, machine.getStartState(), 0, subRule, keys, entriesOfSubRules, context);
+                for (int keyIndex = 0; keyIndex < generator.getKeyCount(subRule); keyIndex++) {
+                    patternsOfSubRules.addAll(generator.getPatterns(subRule, keyIndex));
                 }
             }
         }
-        assertEquals(context, namesWithSubRules, generator.getRuleCount());
-        assertEquals(context, entriesOfBoxes, entriesInMachine(machine, keysOfBoxes, patternsOfBoxes));
+        assertEquals(context, registeredNames, generator.getRuleCount());
+        assertEquals(context, subRuleCount, generator.getSubRuleCount());
+        assertEquals(context, entriesOfSubRules,
+                entriesInMachine(machine, new HashSet<>(keys), patternsOfSubRules));
     }
 
-    private static void addPaths(final NameState state, final int keyIndex, final PatternBox box,
-                                 final SubRuleContext subRule, final Set<Entry> entries, final String context) {
-        final String key = box.key(keyIndex);
-        final boolean isTerminal = box.isTerminal(keyIndex);
+    private static void addPaths(final SubRuleContext.Generator generator, final NameState state,
+                                 final int keyIndex, final SubRuleContext subRule, final Collection<String> keys,
+                                 final Set<Entry> entries, final String context) {
+        final boolean isTerminal = keyIndex + 1 == generator.getKeyCount(subRule);
+        final List<Patterns> patterns = generator.getPatterns(subRule, keyIndex);
+        final String key = keyOfSubRule(state, patterns.get(0), subRule, isTerminal, keys);
+        assertNotNull(context + ": a sub-rule of " + subRule.getRuleName() + " has no entry for "
+                + patterns.get(0) + " under any key", key);
         final Set<NameState> nameStatesOfSubRule = new HashSet<>();
-        for (final Patterns pattern : patternsOf(box, keyIndex)) {
+        for (final Patterns pattern : patterns) {
             boolean found = false;
             for (final NameState nextNameState : GenericMachine.nextNameStates(state, key, pattern)) {
                 final Set<SubRuleContext> subRuleIds = nextNameState.getSubRuleIdsForPattern(pattern, isTerminal);
@@ -56,38 +71,48 @@ final class SubRuleInvariants {
                     found = true;
                 }
             }
-            assertTrue(context + ": " + box + " has no entry for " + key + " " + pattern, found);
+            assertTrue(context + ": a sub-rule of " + subRule.getRuleName() + " has no entry for " + key + " "
+                    + pattern, found);
         }
         if (!isTerminal) {
             for (final NameState nextNameState : nameStatesOfSubRule) {
-                addPaths(nextNameState, keyIndex + 1, box, subRule, entries, context);
+                addPaths(generator, nextNameState, keyIndex + 1, subRule, keys, entries, context);
             }
         }
     }
 
-    static List<Patterns> patternsOf(final PatternBox box, final int keyIndex) {
-        final List<Patterns> patterns = new ArrayList<>(box.patternCount(keyIndex));
-        for (int patternIndex = 0; patternIndex < box.patternCount(keyIndex); patternIndex++) {
-            patterns.add(box.pattern(keyIndex, patternIndex));
+    // The generator keeps the patterns of a sub-rule for each of its keys, and not the keys. The key of a sub-rule
+    // at a NameState is the one under which its first pattern there leads to an entry of the sub-rule. An entry
+    // under another key is found by the comparison with the entries in the machine.
+    private static String keyOfSubRule(final NameState state, final Patterns pattern, final SubRuleContext subRule,
+                                       final boolean isTerminal, final Collection<String> keys) {
+        for (final String key : keys) {
+            for (final NameState nextNameState : GenericMachine.nextNameStates(state, key, pattern)) {
+                final Set<SubRuleContext> subRuleIds = nextNameState.getSubRuleIdsForPattern(pattern, isTerminal);
+                if (subRuleIds != null && subRuleIds.contains(subRule)) {
+                    return key;
+                }
+            }
         }
-        return patterns;
+        return null;
     }
 
-    private static Set<Entry> entriesInMachine(final GenericMachine<?> machine, final Set<String> keysOfBoxes,
-                                               final Set<Patterns> patternsOfBoxes) {
+    private static Set<Entry> entriesInMachine(final GenericMachine<?> machine, final Set<String> keysOfSubRules,
+                                               final Set<Patterns> patternsOfSubRules) {
         final Set<Entry> entries = new HashSet<>();
-        for (final NameState nameState : nameStatesInMachine(machine, keysOfBoxes, patternsOfBoxes)) {
+        for (final NameState nameState : nameStatesInMachine(machine, keysOfSubRules, patternsOfSubRules)) {
             addEntries(nameState, entries);
         }
         return entries;
     }
 
-    private static Set<NameState> nameStatesInMachine(final GenericMachine<?> machine, final Set<String> keysOfBoxes,
-                                                      final Set<Patterns> patternsOfBoxes) {
+    private static Set<NameState> nameStatesInMachine(final GenericMachine<?> machine,
+                                                      final Set<String> keysOfSubRules,
+                                                      final Set<Patterns> patternsOfSubRules) {
         final Set<Object> objects = new HashSet<>();
         final Set<NameState> nameStates = new HashSet<>(Collections.singleton(machine.getStartState()));
-        final Set<Patterns> patterns = new HashSet<>(patternsOfBoxes);
-        final Set<String> keys = new HashSet<>(keysOfBoxes);
+        final Set<Patterns> patterns = new HashSet<>(patternsOfSubRules);
+        final Set<String> keys = new HashSet<>(keysOfSubRules);
         int previousSize = -1;
         while (previousSize != nameStates.size() + patterns.size() + keys.size()) {
             previousSize = nameStates.size() + patterns.size() + keys.size();

@@ -56,7 +56,7 @@ public class MachineDeleteCombinationsTest {
         for (final Machine machine : machinesWithBothReuseModes()) {
             machine.addRule("r", TWO_FIELD_RULE);
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(only("r"), matches(machine, twoFieldEvent("y", "2")));
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "1")));
@@ -74,7 +74,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r", "{\"a\": [\"x\", \"y\"], \"b\": [\"1\"]}");
             machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"]}");
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
             assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
@@ -123,7 +123,7 @@ public class MachineDeleteCombinationsTest {
         for (final Machine machine : machinesWithBothReuseModes()) {
             machine.addRule("r", THREE_FIELD_RULE);
             machine.deleteRule("r", delete);
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             assertThreeFieldRuleHolds(machine, combination -> !(deletedA.contains(combination.get(0))
                     && deletedB.contains(combination.get(1)) && deletedC.contains(combination.get(2))));
             machine.deleteRule("r", THREE_FIELD_RULE);
@@ -139,8 +139,9 @@ public class MachineDeleteCombinationsTest {
         }
     }
 
-    private static void assertEntriesArePathsOfBoxes(final Machine machine) {
-        SubRuleInvariants.assertEntriesArePathsOfBoxes(machine, asList("r", "q", "p", "r1", "r2"), "");
+    private static void assertEntriesArePathsOfSubRules(final Machine machine) {
+        SubRuleInvariants.assertEntriesArePathsOfSubRules(machine, asList("r", "q", "p", "r1", "r2"),
+                asList("a", "b", "c", "f", "g"), "");
     }
 
     private static String event(final List<String> keys, final List<String> values) {
@@ -213,7 +214,7 @@ public class MachineDeleteCombinationsTest {
 
             machine.deleteRule("r", "{\"$or\": [{\"a\": [\"x\"], \"b\": [\"1\"]}, {\"a\": [\"y\"], \"b\": [\"2\"]}, "
                     + "{\"c\": [\"p\"]}]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "2")));
             assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
@@ -256,7 +257,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r", rule);
 
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [{\"exists\": false}]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(Collections.emptySet(), matches(machine, "{\"a\": \"x\"}"));
             assertEquals(only("r"), matches(machine, "{\"a\": \"y\"}"));
@@ -277,7 +278,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r2", rule);
 
             machine.deleteRule("r1", "{\"a\": [{\"wildcard\": \"*bar*\"}], \"b\": [\"2\"]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(new HashSet<>(asList("r1", "r2")), matches(machine, twoFieldEvent("foobar", "1")));
             assertEquals(only("r2"), matches(machine, twoFieldEvent("foobar", "2")));
@@ -295,7 +296,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r", rule);
 
             machine.deleteRule("r", "{\"a\": [7], \"b\": [\"1\"]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             assertEquals(Collections.emptySet(), matches(machine, "{\"a\": 7, \"b\": \"1\"}"));
             assertEquals(only("r"), matches(machine, "{\"a\": 7, \"b\": \"2\"}"));
@@ -327,7 +328,7 @@ public class MachineDeleteCombinationsTest {
             }
 
             machine.deleteRule("r", "{\"a\": [\"s\"], \"b\": [\"1\", \"2\"], \"c\": [\"q\"]}");
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
 
             for (int i = 0; i < 4; i++) {
                 final boolean deleted = i == 1 || i == 2;
@@ -376,7 +377,7 @@ public class MachineDeleteCombinationsTest {
                 assertEquals("machine " + i, only("r"), matches(machine, "{\"f\": \"ax\", \"g\": \"1\"}"));
                 assertEquals("machine " + i, Collections.emptySet(),
                         matches(machine, "{\"f\": \"abc\", \"g\": \"2\"}"));
-                assertEntriesArePathsOfBoxes(machine);
+                assertEntriesArePathsOfSubRules(machine);
                 machine.deleteRule("r", "{\"f\": [\"abc\"], \"g\": [\"1\", \"2\"]}");
                 machine.deleteRule("r", "{\"f\": [{\"wildcard\": \"a*\"}], \"g\": [\"1\"]}");
                 assertTrue("machine " + i, machine.isEmpty());
@@ -422,7 +423,7 @@ public class MachineDeleteCombinationsTest {
             assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
             assertEquals(2, machine.getSubRuleContextGenerator().getRuleCount());
             assertEquals(1, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             machine.deleteRule("r", "{\"c\": [\"p\"]}");
             machine.deleteRule("q", "{\"c\": [\"p\"]}");
             assertTrue(machine.isEmpty());
@@ -456,7 +457,7 @@ public class MachineDeleteCombinationsTest {
             machine.deleteRule("r", "{\"a\": [\"y\"], \"b\": [\"1\"], \"c\": [\"p\", \"q\"]}");
 
             assertEquals(1, subRuleIdsInMachine(machine).size());
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             assertThreeFieldRuleHolds(machine,
                     combination -> combination.get(0).equals("y") && combination.get(1).equals("2"));
             machine.deleteRule("r", THREE_FIELD_RULE);
@@ -465,7 +466,7 @@ public class MachineDeleteCombinationsTest {
     }
 
     @Test
-    public void WHEN_DeleteNamesPartOfTwoOrThreeFields_THEN_EachRestBoxIsNewSubRule() throws Exception {
+    public void WHEN_DeleteNamesPartOfTwoOrThreeFields_THEN_NameHasOneSubRuleForEachKeptBlock() throws Exception {
         assertSubRuleCountAfterDelete("{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\", \"q\"]}", 2);
         assertSubRuleCountAfterDelete("{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}", 3);
     }
@@ -479,7 +480,7 @@ public class MachineDeleteCombinationsTest {
             assertEquals(delete, expectedSubRules, subRuleIdsInMachine(machine).size());
             assertEquals(delete, expectedSubRules,
                     machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             machine.deleteRule("r", THREE_FIELD_RULE);
             assertTrue(delete, machine.isEmpty());
         }
@@ -493,7 +494,7 @@ public class MachineDeleteCombinationsTest {
 
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"]}");
 
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             assertEquals(2, subRuleIdsInMachine(machine).size());
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "1")));
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "3")));
@@ -514,7 +515,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
 
             assertEquals(2, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
             assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
             assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
@@ -533,7 +534,7 @@ public class MachineDeleteCombinationsTest {
             machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"]}");
 
             assertEquals(3, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
-            assertEntriesArePathsOfBoxes(machine);
+            assertEntriesArePathsOfSubRules(machine);
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "2")));
             machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"]}");
             machine.deleteRule("r", "{\"c\": [\"p\"]}");
@@ -562,7 +563,7 @@ public class MachineDeleteCombinationsTest {
                 final String context = "cycle " + cycle;
                 assertTrue(context, machine.getSubRuleContextGenerator().liveIdsOfName("r").size() <= keys.size() + 1);
                 assertEquals(context, Collections.emptySet(), matches(machine, event(keys, point)));
-                assertEntriesArePathsOfBoxes(machine);
+                assertEntriesArePathsOfSubRules(machine);
             }
             machine.deleteRule("r", fullRule);
             assertTrue(machine.isEmpty());

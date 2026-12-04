@@ -307,7 +307,7 @@ public class MachineSetOfCombinationsRandomizedTest {
             assertEquals(context + " event " + event + " (rulesForEvent)", expected,
                     new HashSet<>(machine.rulesForEvent(event)));
         }
-        SubRuleInvariants.assertEntriesArePathsOfBoxes(machine, Arrays.asList(NAMES), context);
+        SubRuleInvariants.assertEntriesArePathsOfSubRules(machine, Arrays.asList(NAMES), Arrays.asList(KEYS), context);
         if (held.values().stream().allMatch(Set::isEmpty)) {
             assertTrue(context, machine.isEmpty());
         }
