@@ -3899,6 +3899,32 @@ public class MachineTest {
         assertTrue(value, machine.isEmpty());
     }
 
+    @Test
+    public void WHEN_SetOfAnythingButPatternChangesAfterRuleIsAdded_THEN_RuleKeepsTheValuesItWasAddedWith()
+            throws Exception {
+        final List<Function<Set<String>, Patterns>> factories = asList(Patterns::anythingButMatch,
+                Patterns::anythingButIgnoreCaseMatch, Patterns::anythingButPrefix, Patterns::anythingButSuffix,
+                Patterns::anythingButWildcard);
+        for (int i = 0; i < factories.size(); i++) {
+            final String context = "factory " + i;
+            final Set<String> values = new HashSet<>(Collections.singleton("\"red\""));
+            final Machine machine = new Machine();
+            machine.addPatternRule("r", Collections.singletonMap("a",
+                    Collections.singletonList(factories.get(i).apply(values))));
+            values.add("\"blue\"");
+            assertEquals(context, Collections.singletonList("r"), machine.rulesForJSONEvent("{\"a\": \"calendar\"}"));
+            assertEquals(context, Collections.singletonList("r"), machine.rulesForJSONEvent("{\"a\": \"blue\"}"));
+            assertEquals(context, Collections.emptyList(), machine.rulesForJSONEvent("{\"a\": \"red\"}"));
+            values.remove("\"red\"");
+            assertEquals(context, Collections.singletonList("r"), machine.rulesForJSONEvent("{\"a\": \"calendar\"}"));
+            assertEquals(context, Collections.emptyList(), machine.rulesForJSONEvent("{\"a\": \"red\"}"));
+            machine.deletePatternRule("r", Collections.singletonMap("a", Collections.singletonList(
+                    factories.get(i).apply(new HashSet<>(Collections.singleton("\"red\""))))));
+            assertEquals(context, Collections.emptyList(), machine.rulesForJSONEvent("{\"a\": \"calendar\"}"));
+            assertTrue(context, machine.isEmpty());
+        }
+    }
+
     private static final class NamedRule {
         private final String name;
         private final String json;

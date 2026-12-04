@@ -1,6 +1,7 @@
 package software.amazon.event.ruler;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 
@@ -32,6 +33,17 @@ public class AnythingBut extends Patterns {
 
     boolean isNumeric() {
         return isNumeric;
+    }
+
+    /**
+     * The clone holds a Set of its own, so that it does not change with the Set that this pattern was built from.
+     */
+    @Override
+    public Object clone() {
+        // SpotBugs asks for this call (CN_IDIOM_NO_SUPER_CALL). The fields are final, so the constructor makes the
+        // clone.
+        super.clone();
+        return new AnythingBut(new HashSet<>(values), isNumeric);
     }
 
     @Override

@@ -3,7 +3,10 @@ package software.amazon.event.ruler;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -51,6 +54,33 @@ public class PatternsTest {
         for(int i = 0; i < expect.length; i++) {
             assertEquals(expect[i], patternsList.get(i).pattern());
         }
+    }
+
+    @Test
+    public void WHEN_SetOfAnythingButChanges_THEN_CloneKeepsTheValuesItWasMadeWith() {
+        Set<String> values = new HashSet<>(Arrays.asList("a", "b"));
+        Object clone = Patterns.anythingButMatch(values).clone();
+        assertEquals(Patterns.anythingButMatch(values), clone);
+        values.add("c");
+        assertEquals(Patterns.anythingButMatch(new HashSet<>(Arrays.asList("a", "b"))), clone);
+    }
+
+    @Test
+    public void WHEN_SetOfNumericAnythingButChanges_THEN_CloneKeepsTheValuesItWasMadeWith() {
+        Set<String> values = new HashSet<>(Arrays.asList("1", "2"));
+        Object clone = new AnythingBut(values, true).clone();
+        assertEquals(new AnythingBut(values, true), clone);
+        values.add("3");
+        assertEquals(new AnythingBut(new HashSet<>(Arrays.asList("1", "2")), true), clone);
+    }
+
+    @Test
+    public void WHEN_SetOfAnythingButValuesSetChanges_THEN_CloneKeepsTheValuesItWasMadeWith() {
+        Set<String> values = new HashSet<>(Arrays.asList("a", "b"));
+        Object clone = Patterns.anythingButPrefix(values).clone();
+        assertEquals(Patterns.anythingButPrefix(values), clone);
+        values.add("c");
+        assertEquals(Patterns.anythingButPrefix(new HashSet<>(Arrays.asList("a", "b"))), clone);
     }
 
 }
