@@ -1,6 +1,7 @@
 package software.amazon.event.ruler;
 
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 
 import java.io.ByteArrayInputStream;
 import java.io.StringReader;
@@ -20,6 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -34,6 +36,8 @@ public class MachineDeleteCombinationsTest {
     private static final List<String> THREE_FIELD_KEYS = asList("a", "b", "c");
     private static final int CHURN_VALUES_PER_FIELD = 10;
     private static final int CHURN_CYCLES = 40;
+    private static final int MAX_SUB_RULE_IDS_AHEAD = 20;
+    private static final int MAXIMUM_RULE_SIZE = 256;
 
     private static List<Machine> machinesWithBothReuseModes() {
         return asList(new Machine(), Machine.builder().withAdditionalNameStateReuse(true).build());
@@ -614,6 +618,329 @@ public class MachineDeleteCombinationsTest {
     }
 
     @Test
+    public void WHEN_AnotherSubRuleHoldsSomeCombinationsThatSubRuleKeeps_THEN_SubRuleKeepsThemAll() throws Exception {
+        // The other sub-rule of r holds y with one of 1 and 2, and not with both.
+        for (final String valueOfOtherSubRule : asList("1", "2")) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                final String otherSubRule = "{\"a\": [\"y\"], \"b\": [\"" + valueOfOtherSubRule + "\", \"3\"]}";
+                machine.addRule("r", TWO_FIELD_RULE);
+                final SubRuleContext subRule =
+                        machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next();
+                machine.addRule("r", otherSubRule);
+
+                machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"]}");
+
+                final Set<SubRuleContext> subRulesOfR = machine.getSubRuleContextGenerator().liveIdsOfName("r");
+                assertEquals(otherSubRule, 3, subRulesOfR.size());
+                assertTrue(otherSubRule, subRulesOfR.contains(subRule));
+                assertEquals(otherSubRule, Collections.singletonList(Patterns.exactMatch("\"y\"")),
+                        machine.getSubRuleContextGenerator().getPatterns(subRule, 0));
+                assertEquals(otherSubRule, asList(Patterns.exactMatch("\"1\""), Patterns.exactMatch("\"2\"")),
+                        machine.getSubRuleContextGenerator().getPatterns(subRule, 1));
+                for (final String b : asList("1", "2", "3")) {
+                    assertEquals(otherSubRule + ", " + b, only("r"), matches(machine, twoFieldEvent("y", b)));
+                }
+                assertEquals(otherSubRule, only("r"), matches(machine, twoFieldEvent("x", "1")));
+                assertEquals(otherSubRule, Collections.emptySet(), matches(machine, twoFieldEvent("x", "2")));
+                assertEntriesArePathsOfSubRules(machine);
+                machine.deleteRule("r", TWO_FIELD_RULE);
+                machine.deleteRule("r", otherSubRule);
+                assertTrue(otherSubRule, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AnotherSubRuleHoldsAllCombinationsThatSubRuleKeeps_THEN_SubRuleIsRemovedWhole() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            final SubRuleContext otherSubRule =
+                    machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next();
+            machine.addRule("r", TWO_FIELD_RULE);
+            assertEquals(2, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+
+            // Of the sub-rule that the second add made, the delete leaves y with 1 and 2, which the other sub-rule
+            // holds, and x with 2, which becomes a new sub-rule.
+            final Set<SubRuleContext> subRulesOfR = machine.getSubRuleContextGenerator().liveIdsOfName("r");
+            assertEquals(2, subRulesOfR.size());
+            assertTrue(subRulesOfR.contains(otherSubRule));
+            for (final SubRuleContext subRule : subRulesOfR) {
+                if (!subRule.equals(otherSubRule)) {
+                    assertEquals(Collections.singletonList(Patterns.exactMatch("\"x\"")),
+                            machine.getSubRuleContextGenerator().getPatterns(subRule, 0));
+                    assertEquals(Collections.singletonList(Patterns.exactMatch("\"2\"")),
+                            machine.getSubRuleContextGenerator().getPatterns(subRule, 1));
+                }
+            }
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("x", "2")));
+            for (final String b : asList("1", "2", "3")) {
+                assertEquals(b, only("r"), matches(machine, twoFieldEvent("y", b)));
+            }
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"x\", \"y\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesValueThatAnotherNameHolds_THEN_RuleLeavesNothingBehindThatValue() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", "{\"a\": [\"x\"], \"b\": [\"9\"]}");
+            machine.addRule("p", "{\"a\": [\"y\"], \"b\": [\"8\"]}");
+            machine.addRule("r", TWO_FIELD_RULE);
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"]}");
+
+            // The rule q keeps the value x in the machine, so what r left behind it would stay reachable.
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "2")));
+            assertEquals(only("q"), matches(machine, twoFieldEvent("x", "9")));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("y", "2")));
+            assertEquals(only("p"), matches(machine, twoFieldEvent("y", "8")));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"y\"], \"b\": [\"1\", \"2\"]}");
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("y", "1")));
+            machine.deleteRule("q", "{\"a\": [\"x\"], \"b\": [\"9\"]}");
+            machine.deleteRule("p", "{\"a\": [\"y\"], \"b\": [\"8\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesOneOfThreeValuesThatAnotherNameHolds_THEN_RuleLeavesNothingBehindThatValue()
+            throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            // Without additional NameState reuse, the value x, which q adds first, leads to a NameState of its own,
+            // and r keeps two values where one value leads to that NameState. An add gives a new value the
+            // NameState of the value before it in its list, so x is the last of the list.
+            machine.addRule("q", "{\"a\": [\"x\"], \"b\": [\"9\"]}");
+            machine.addRule("r", "{\"a\": [\"y\", \"z\", \"x\"], \"b\": [\"1\", \"2\"]}");
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\"]}");
+
+            for (final String b : asList("1", "2")) {
+                assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", b)));
+                assertEquals(only("r"), matches(machine, twoFieldEvent("y", b)));
+                assertEquals(only("r"), matches(machine, twoFieldEvent("z", b)));
+            }
+            assertEquals(only("q"), matches(machine, twoFieldEvent("x", "9")));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"y\", \"z\"], \"b\": [\"1\", \"2\"]}");
+            machine.deleteRule("q", "{\"a\": [\"x\"], \"b\": [\"9\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    // The set of the sub-rules of the last value, as the machine holds it. The values are one for each of the first
+    // fields of TWO_FIELD_RULE, and each of them leads to one NameState.
+    private static Set<SubRuleContext> subRuleIdsAt(final Machine machine, final boolean isTerminal,
+                                                    final String... values) {
+        final List<String> keys = asList("a", "b");
+        NameState nameState = machine.getStartState();
+        Set<SubRuleContext> subRuleIds = null;
+        for (int i = 0; i < values.length; i++) {
+            final Patterns pattern = Patterns.exactMatch("\"" + values[i] + "\"");
+            final Set<NameState> nextNameStates = nameState.getTransitionOn(keys.get(i)).findAllPatterns(pattern);
+            assertEquals(1, nextNameStates.size());
+            nameState = nextNameStates.iterator().next();
+            subRuleIds = nameState.getSubRuleIdsForPattern(pattern, isTerminal && i + 1 == values.length);
+        }
+        assertNotNull(subRuleIds);
+        return subRuleIds;
+    }
+
+    @Test
+    public void WHEN_DeleteNamesPartOfSubRule_THEN_MatchReturnsRuleNameObjectOfAdd() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            final String nameOfAdd = String.valueOf(new char[] {'r'});
+            final String nameOfDelete = String.valueOf(new char[] {'r'});
+            machine.addRule(nameOfAdd, TWO_FIELD_RULE);
+
+            machine.deleteRule(nameOfDelete, "{\"a\": [\"x\"], \"b\": [\"2\"]}");
+
+            for (final String event : asList(twoFieldEvent("x", "1"), twoFieldEvent("y", "1"),
+                    twoFieldEvent("y", "2"))) {
+                final List<String> rules = machine.rulesForJSONEvent(event);
+                assertEquals(event, 1, rules.size());
+                assertSame(event, nameOfAdd, rules.get(0));
+            }
+            machine.deleteRule("r", TWO_FIELD_RULE);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSubRulesOfName_THEN_OldestTakesItsPatternsAndOthersAreRemoved() throws Exception {
+        for (int idsAhead = 0; idsAhead <= MAX_SUB_RULE_IDS_AHEAD; idsAhead++) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                useSubRuleIds(machine, idsAhead);
+                final String context = "ids ahead " + idsAhead;
+                machine.addRule("q", TWO_FIELD_RULE);
+                machine.addRule("r", TWO_FIELD_RULE);
+                final SubRuleContext oldest =
+                        machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next();
+                machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                assertEquals(context, 2, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+                assertFalse(context, subRuleIdsAt(machine, false, "x").contains(oldest));
+
+                machine.addRule("r", TWO_FIELD_RULE);
+
+                // The sub-rule that the first add made holds the whole rule again, and the sub-rule that the
+                // delete made is gone.
+                assertEquals(context, Collections.singleton(oldest),
+                        machine.getSubRuleContextGenerator().liveIdsOfName("r"));
+                assertSame(context, oldest, machine.getSubRuleContextGenerator().liveIdsOfName("r").iterator().next());
+                assertEquals(context, asList(Patterns.exactMatch("\"x\""), Patterns.exactMatch("\"y\"")),
+                        machine.getSubRuleContextGenerator().getPatterns(oldest, 0));
+                assertEquals(context, asList(Patterns.exactMatch("\"1\""), Patterns.exactMatch("\"2\"")),
+                        machine.getSubRuleContextGenerator().getPatterns(oldest, 1));
+                assertTrue(context, subRuleIdsAt(machine, false, "x").contains(oldest));
+                for (final List<String> combination
+                        : CartesianProduct.of(asList(asList("x", "y"), asList("1", "2")))) {
+                    assertEquals(context + " " + combination, new HashSet<>(asList("q", "r")),
+                            matches(machine, twoFieldEvent(combination.get(0), combination.get(1))));
+                }
+                assertEntriesArePathsOfSubRules(machine);
+                machine.deleteRule("r", TWO_FIELD_RULE);
+                machine.deleteRule("q", TWO_FIELD_RULE);
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    // An add finds the sub-rules that it holds in the order of a HashSet, which changes with their ids.
+    private static void useSubRuleIds(final Machine machine, final int count) throws Exception {
+        for (int i = 0; i < count; i++) {
+            machine.addRule("p", "{\"f\": [\"v\"]}");
+            machine.deleteRule("p", "{\"f\": [\"v\"]}");
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSubRulesOfName_THEN_MatchReturnsRuleNameObjectOfOldestSubRule() throws Exception {
+        for (int idsAhead = 0; idsAhead <= MAX_SUB_RULE_IDS_AHEAD; idsAhead++) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                useSubRuleIds(machine, idsAhead);
+                final String nameOfFirstAdd = String.valueOf(new char[] {'r'});
+                machine.addRule(nameOfFirstAdd, "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                machine.addRule(String.valueOf(new char[] {'r'}), "{\"a\": [\"y\"], \"b\": [\"2\"]}");
+
+                machine.addRule(String.valueOf(new char[] {'r'}), TWO_FIELD_RULE);
+
+                assertEquals(1, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+                for (final List<String> combination
+                        : CartesianProduct.of(asList(asList("x", "y"), asList("1", "2")))) {
+                    final String context = "ids ahead " + idsAhead + " " + combination;
+                    final List<String> rules =
+                            machine.rulesForJSONEvent(twoFieldEvent(combination.get(0), combination.get(1)));
+                    assertEquals(context, 1, rules.size());
+                    assertSame(context, nameOfFirstAdd, rules.get(0));
+                }
+                machine.deleteRule("r", TWO_FIELD_RULE);
+                assertTrue(machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsSeveralSubRulesOfName_THEN_OneSubRuleIsLeftAndOtherSubRulesStay() throws Exception {
+        for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+                machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"2\"], \"c\": [\"q\"]}");
+                machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"2\"], \"c\": [\"p\", \"q\"]}");
+                machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                machine.addRule("r", "{\"a\": [\"z\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+                machine.addRule("q", "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+                assertEquals(5, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+
+                machine.addRule("r", THREE_FIELD_RULE);
+
+                // The rule holds the first three sub-rules of r. The sub-rule with two fields, the sub-rule with
+                // the value z and the sub-rule of q stay.
+                final String context = "machine " + i;
+                assertEquals(context, 3, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+                assertEquals(context, 1, machine.getSubRuleContextGenerator().liveIdsOfName("q").size());
+                for (final List<String> combination : CartesianProduct.of(THREE_FIELD_VALUES)) {
+                    assertEquals(context + " " + combination,
+                            combination.equals(asList("x", "1", "p")) ? new HashSet<>(asList("q", "r")) : only("r"),
+                            matches(machine, event(THREE_FIELD_KEYS, combination)));
+                }
+                assertEquals(context, only("r"), matches(machine, twoFieldEvent("x", "1")));
+                assertEquals(context, only("r"), matches(machine, event(THREE_FIELD_KEYS, asList("z", "1", "p"))));
+                assertEntriesArePathsOfSubRules(machine);
+                machine.deleteRule("r", THREE_FIELD_RULE);
+                assertEquals(context, 2, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+                machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                machine.deleteRule("r", "{\"a\": [\"z\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+                machine.deleteRule("q", "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"p\"]}");
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AddHasSameKeyCountAndPatternsAsSubRuleOfOtherKeys_THEN_ThatSubRuleStaysAsItIs()
+            throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"x\"], \"c\": [\"1\"]}");
+            machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+            machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"2\"]}");
+            machine.addRule("q", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+
+            machine.addRule("r", TWO_FIELD_RULE);
+
+            // The rule holds the two sub-rules of r with the keys a and b, and not the one with the keys a and c,
+            // which is the oldest and has no pattern that the rule lacks.
+            assertEquals(2, machine.getSubRuleContextGenerator().liveIdsOfName("r").size());
+            assertEquals(only("r"), matches(machine, "{\"a\": \"x\", \"c\": \"1\"}"));
+            assertEquals(Collections.emptySet(), matches(machine, "{\"a\": \"y\", \"c\": \"1\"}"));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
+            assertEquals(new HashSet<>(asList("q", "r")), matches(machine, twoFieldEvent("x", "1")));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", TWO_FIELD_RULE);
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"c\": [\"1\"]}");
+            machine.deleteRule("q", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddNamesValueTwice_THEN_DeleteOfThatValueRemovesIt() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"x\", \"y\", \"x\"], \"b\": [\"1\", \"1\"]}");
+
+            machine.deleteRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+
+            assertEquals(Collections.emptySet(), matches(machine, twoFieldEvent("x", "1")));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("y", "1")));
+            assertEntriesArePathsOfSubRules(machine);
+            machine.deleteRule("r", "{\"a\": [\"y\", \"y\"], \"b\": [\"1\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteHasNullRuleName_THEN_MachineIsUnchanged() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", TWO_FIELD_RULE);
+            final int objectCount = machine.approximateObjectCount(MAX_OBJECT_COUNT);
+
+            machine.deleteRule((String) null, TWO_FIELD_RULE);
+            machine.deleteRule((String) null, "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+
+            assertEquals(objectCount, machine.approximateObjectCount(MAX_OBJECT_COUNT));
+            assertEquals(only("r"), matches(machine, twoFieldEvent("x", "1")));
+            machine.deleteRule("r", TWO_FIELD_RULE);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
     public void WHEN_RuleHasEmptyPatternListOnLastField_THEN_AddIsRejectedAndMachineIsUnchanged() throws Exception {
         assertAddIsRejectedAndMachineIsUnchanged(twoFieldPatternRule(
                 Collections.singletonList(Patterns.exactMatch("x")), Collections.emptyList()), "b");
@@ -672,6 +999,490 @@ public class MachineDeleteCombinationsTest {
             assertEquals(only("r"), matches(machine, twoFieldEvent("x", "2")));
             machine.deleteRule("r", TWO_FIELD_RULE);
             assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteAsksAgainWhereDeletedWildcardLeads_THEN_NamedCombinationLeavesEverySubRule()
+            throws Exception {
+        final String rule = "{\"a\": [{\"wildcard\": \"a*c\"}, \"x\"], \"b\": [{\"wildcard\": \"*b*\"}, \"1\"], "
+                + "\"c\": [\"7\", \"8\"]}";
+        final String wildcardsWith = "{\"a\": [{\"wildcard\": \"a*c\"}], \"b\": [{\"wildcard\": \"*b*\"}], \"c\": ";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("q", "{\"a\": [\"x\"]}");
+            machine.addRule("r", rule);
+            machine.deleteRule("r", "{\"a\": [{\"wildcard\": \"a*c\"}, \"x\"], \"b\": [{\"wildcard\": \"*b*\"}], "
+                    + "\"c\": [\"7\"]}");
+            // Without additional NameState reuse the wildcards lead this add to NameStates of its own, so two
+            // sub-rules of r hold the combinations that the next two deletes name.
+            machine.addRule("r", rule);
+            machine.deleteRule("r", wildcardsWith + "[\"7\"]}");
+
+            machine.deleteRule("r", wildcardsWith + "[\"8\"]}");
+
+            assertEquals(Collections.emptySet(), matches(machine, event(THREE_FIELD_KEYS, asList("abc", "b", "8"))));
+            assertEquals(Collections.emptySet(), matches(machine, event(THREE_FIELD_KEYS, asList("abc", "b", "7"))));
+            assertEquals(only("r"), matches(machine, event(THREE_FIELD_KEYS, asList("abc", "1", "8"))));
+            assertEquals(only("r"), matches(machine, event(THREE_FIELD_KEYS, asList("abc", "1", "7"))));
+            for (final List<String> combination : CartesianProduct.of(asList(asList("b", "1"), asList("7", "8")))) {
+                assertEquals(combination.toString(), new HashSet<>(asList("q", "r")),
+                        matches(machine, event(THREE_FIELD_KEYS, asList("x", combination.get(0), combination.get(1)))));
+            }
+            machine.deleteRule("r", rule);
+            machine.deleteRule("q", "{\"a\": [\"x\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesPartOfSubRuleWithStarAlone_THEN_OnlyNamedCombinationsStopMatching() throws Exception {
+        // The star without quotation marks is no JSON string. It matches every value.
+        final Patterns star = Patterns.wildcardMatch("*");
+        final Patterns x = Patterns.exactMatch("\"x\"");
+        final List<Patterns> oneAndTwo = asList(Patterns.exactMatch("\"1\""), Patterns.exactMatch("\"2\""));
+        for (final List<Patterns> starAndX : asList(asList(star, x), asList(x, star))) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addPatternRule("r", twoFieldPatternRule(starAndX, oneAndTwo));
+
+                machine.deletePatternRule("r", twoFieldPatternRule(Collections.singletonList(x),
+                        Collections.singletonList(Patterns.exactMatch("\"1\""))));
+
+                // The star still holds x with 1.
+                for (final List<String> combination : CartesianProduct.of(asList(asList("x", "z"), asList("1", "2")))) {
+                    assertEquals(starAndX + " " + combination, only("r"),
+                            matches(machine, twoFieldEvent(combination.get(0), combination.get(1))));
+                }
+                machine.deletePatternRule("r", twoFieldPatternRule(starAndX, oneAndTwo));
+                assertEquals(starAndX.toString(), Collections.emptySet(), matches(machine, twoFieldEvent("z", "2")));
+                assertTrue(starAndX.toString(), machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_RuleWithAnythingButWildcardOfStarAloneIsDeleted_THEN_MachineIsEmpty() throws Exception {
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addPatternRule("r", Collections.singletonMap("a",
+                    Collections.singletonList(Patterns.anythingButWildcard("*"))));
+            assertFalse(machine.isEmpty());
+
+            machine.deletePatternRule("r", Collections.singletonMap("a",
+                    Collections.singletonList(Patterns.anythingButWildcard("*"))));
+
+            assertEquals(Collections.emptySet(), matches(machine, "{\"a\": \"q\"}"));
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_RangesWithEqualBoundsAreNumbersAndAddresses_THEN_EachIsDeletedAsItWasAdded() throws Exception {
+        final Range addresses = CIDR.cidr("192.0.2.0/24");
+        final Map<String, List<Patterns>> addressRule =
+                Collections.singletonMap("ip", Collections.singletonList(addresses));
+        final Map<String, List<Patterns>> numberRule = Collections.singletonMap("n", Collections.singletonList(
+                Range.between(addresses.bottom, addresses.openBottom, addresses.top, addresses.openTop)));
+        assertEquals(addressRule.get("ip"), numberRule.get("n"));
+        for (final boolean isAddressFirst : asList(true, false)) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addPatternRule("r", isAddressFirst ? addressRule : numberRule);
+                machine.addPatternRule("q", isAddressFirst ? numberRule : addressRule);
+                final String context = "address first " + isAddressFirst;
+                assertEquals(context, only(isAddressFirst ? "r" : "q"), matches(machine, "{\"ip\": \"192.0.2.150\"}"));
+                assertEquals(context, Collections.emptySet(), matches(machine, "{\"ip\": \"198.51.100.4\"}"));
+
+                machine.deletePatternRule(isAddressFirst ? "r" : "q", addressRule);
+
+                assertEquals(context, Collections.emptySet(), matches(machine, "{\"ip\": \"192.0.2.150\"}"));
+                assertFalse(context, machine.isEmpty());
+                machine.deletePatternRule(isAddressFirst ? "q" : "r", numberRule);
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesAddressRangeAndNumberRangeWithEqualBounds_THEN_RuleWithOneOfThemIsDeleted()
+            throws Exception {
+        final Range addresses = CIDR.cidr("192.0.2.0/24");
+        final Range numbers = Range.between(addresses.bottom, addresses.openBottom, addresses.top, addresses.openTop);
+        final List<Patterns> addressFirst = asList(addresses, numbers);
+        final List<Patterns> numberFirst = asList(numbers, addresses);
+        for (final Patterns added : addressFirst) {
+            for (final List<Patterns> both : asList(addressFirst, numberFirst)) {
+                for (final Machine machine : machinesWithBothReuseModes()) {
+                    final String context = "added " + added + ", deleted " + both;
+                    machine.addPatternRule("r", Collections.singletonMap("ip", Collections.singletonList(added)));
+                    assertFalse(context, machine.isEmpty());
+
+                    machine.deletePatternRule("r", Collections.singletonMap("ip", both));
+
+                    assertEquals(context, Collections.emptySet(), matches(machine, "{\"ip\": \"192.0.2.150\"}"));
+                    assertTrue(context, machine.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesPartOfRuleWithAddressRangesBesideNumberRangesWithEqualBounds_THEN_RestStillMatches()
+            throws Exception {
+        final Range first = CIDR.cidr("192.0.2.0/24");
+        final Range second = CIDR.cidr("198.51.100.0/24");
+        final Map<String, List<Patterns>> numberRule = Collections.singletonMap("n", asList(
+                Range.between(first.bottom, first.openBottom, first.top, first.openTop),
+                Range.between(second.bottom, second.openBottom, second.top, second.openTop)));
+        final List<Patterns> one = Collections.singletonList(Patterns.exactMatch("\"1\""));
+        final List<Patterns> oneAndTwo = asList(Patterns.exactMatch("\"1\""), Patterns.exactMatch("\"2\""));
+        final Map<String, List<Patterns>> addressRule = new HashMap<>();
+        addressRule.put("ip", asList(first, second));
+        addressRule.put("k", oneAndTwo);
+        final Map<String, List<Patterns>> part = new HashMap<>();
+        part.put("ip", Collections.singletonList(first));
+        part.put("k", one);
+        for (final boolean isNumberRuleFirst : asList(true, false)) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                final String context = "number rule first " + isNumberRuleFirst;
+                machine.addPatternRule(isNumberRuleFirst ? "q" : "r", isNumberRuleFirst ? numberRule : addressRule);
+                machine.addPatternRule(isNumberRuleFirst ? "r" : "q", isNumberRuleFirst ? addressRule : numberRule);
+
+                machine.deletePatternRule("r", part);
+
+                assertEquals(context, Collections.emptySet(),
+                        matches(machine, "{\"ip\": \"192.0.2.150\", \"k\": \"1\"}"));
+                assertEquals(context, only("r"), matches(machine, "{\"ip\": \"192.0.2.150\", \"k\": \"2\"}"));
+                assertEquals(context, only("r"), matches(machine, "{\"ip\": \"198.51.100.4\", \"k\": \"1\"}"));
+                assertEquals(context, only("r"), matches(machine, "{\"ip\": \"198.51.100.4\", \"k\": \"2\"}"));
+                machine.deletePatternRule("r", addressRule);
+                machine.deletePatternRule("q", numberRule);
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AddThatHoldsSubRulesTakesLastSubRuleOffNameState_THEN_FieldsOfThatNameStateAreReleased()
+            throws Exception {
+        final String wildcardOrV = "{\"a\": [{\"wildcard\": \"x*y\"}, \"v\"], ";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"v\"], \"b\": [\"1\"]}");
+            machine.addRule("r", wildcardOrV + "\"b\": [\"2\"]}");
+
+            // Without additional NameState reuse the wildcard leads this add to a NameState of its own. The
+            // sub-rule of the second add is removed, and nothing is left behind the NameState of its wildcard.
+            machine.addRule("r", wildcardOrV + "\"b\": [\"1\", \"2\"]}");
+
+            for (final List<String> combination : CartesianProduct.of(asList(asList("xzy", "v"), asList("1", "2")))) {
+                assertEquals(combination.toString(), only("r"),
+                        matches(machine, twoFieldEvent(combination.get(0), combination.get(1))));
+            }
+            machine.deleteRule("r", wildcardOrV + "\"b\": [\"1\", \"2\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_RuleHasMostFieldsThatRuleMayHave_THEN_AddAndDeleteTakeItAndRefuseOneFieldMore()
+            throws Exception {
+        final String rule = "{" + fieldsOfRule(MAXIMUM_RULE_SIZE) + "}";
+        final String ruleWithOneFieldMore = "{" + fieldsOfRule(MAXIMUM_RULE_SIZE + 1) + "}";
+        final String event = rule.replace("[\"v\"]", "\"v\"");
+        final Map<String, List<String>> mapWithOneFieldMore = new HashMap<>();
+        for (int i = 0; i <= MAXIMUM_RULE_SIZE; i++) {
+            mapWithOneFieldMore.put("f" + i, Collections.singletonList("v"));
+        }
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", rule);
+            assertEquals(only("r"), matches(machine, event));
+            assertSizeIsRefused("add", "r", () -> machine.addRule("r", ruleWithOneFieldMore));
+            assertSizeIsRefused("delete", "r", () -> machine.deleteRule("r", ruleWithOneFieldMore));
+            assertSizeIsRefused("delete of a map", "r", () -> machine.deleteRule("r", mapWithOneFieldMore));
+            assertEquals(only("r"), matches(machine, event));
+
+            machine.deleteRule("r", rule);
+            assertEquals(Collections.emptySet(), matches(machine, event));
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_OrDeleteHasBranchThatIsRefused_THEN_DeleteThrowsAndMachineIsUnchanged()
+            throws Exception {
+        final String refused = "{" + fieldsOfRule(MAXIMUM_RULE_SIZE + 1) + "}";
+        final String valid = "{\"a\": [\"x\"]}";
+        for (final boolean isValidFirst : asList(true, false)) {
+            final String delete =
+                    "{\"$or\": [" + (isValidFirst ? valid + ", " + refused : refused + ", " + valid) + "]}";
+            for (final String form : asList("String", "Reader", "InputStream")) {
+                final Machine machine = new Machine();
+                machine.addRule("r", "{\"a\": [\"x\", \"y\"]}");
+                final int objectCount = machine.approximateObjectCount(MAX_OBJECT_COUNT);
+                final String context = (isValidFirst ? "valid branch first, " : "refused branch first, ") + form;
+                assertSizeIsRefused(context, "r", () -> deleteRuleAs(form, machine, "r", delete));
+                assertEquals(context, objectCount, machine.approximateObjectCount(MAX_OBJECT_COUNT));
+                assertEquals(context, only("r"), matches(machine, "{\"a\": \"x\"}"));
+                assertEquals(context, only("r"), matches(machine, "{\"a\": \"y\"}"));
+            }
+        }
+    }
+
+    private static String fieldsOfRule(final int count) {
+        final List<String> fields = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            fields.add("\"f" + i + "\": [\"v\"]");
+        }
+        return String.join(", ", fields);
+    }
+
+    private static void assertSizeIsRefused(final String context, final String name, final ThrowingRunnable call) {
+        assertEquals(context, "Size of rule '" + name + "' exceeds max value of " + MAXIMUM_RULE_SIZE,
+                assertThrows(context, RuntimeException.class, call).getMessage());
+    }
+
+    private static void deleteRuleAs(final String form, final Machine machine, final String name, final String json)
+            throws Exception {
+        if ("String".equals(form)) {
+            machine.deleteRule(name, json);
+        } else if ("Reader".equals(form)) {
+            machine.deleteRule(name, new StringReader(json));
+        } else {
+            machine.deleteRule(name, new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    @Test
+    public void WHEN_RuleIsDeletedAsJson_THEN_DeletePatternRuleIsCalledOnceForEachAlternative() throws Exception {
+        final String plain = "{\"a\": [\"x\"]}";
+        final String or = "{\"$or\": [{\"a\": [\"x\"]}, {\"b\": [\"y\"]}]}";
+        final String oversized = "{" + fieldsOfRule(MAXIMUM_RULE_SIZE + 1) + "}";
+        for (final String form : asList("String", "Reader", "InputStream")) {
+            final List<Map<String, List<Patterns>>> calls = new ArrayList<>();
+            final List<Boolean> isLockHeldAtCall = new ArrayList<>();
+            final Machine machine = new Machine() {
+                @Override
+                public void deletePatternRule(final String name, final Map<String, List<Patterns>> namevals) {
+                    calls.add(namevals);
+                    isLockHeldAtCall.add(Thread.holdsLock(this));
+                    super.deletePatternRule(name, namevals);
+                }
+            };
+            machine.addRule("r", plain);
+            machine.addRule("s", or);
+
+            for (final boolean isOversizedFirst : asList(false, true)) {
+                final String refused =
+                        "{\"$or\": [" + (isOversizedFirst ? oversized + ", " + plain : plain + ", " + oversized) + "]}";
+                final String context = form + (isOversizedFirst ? ", oversized first" : ", oversized second");
+                assertSizeIsRefused(context, "s", () -> deleteRuleAs(form, machine, "s", refused));
+                assertEquals(context, Collections.emptyList(), calls);
+            }
+            deleteRuleAs(form, machine, "r", plain);
+            assertEquals(form, 1, calls.size());
+            assertEquals(form, Collections.singleton("a"), calls.get(0).keySet());
+            deleteRuleAs(form, machine, "s", or);
+            assertEquals(form, 3, calls.size());
+            assertEquals(form, Collections.singleton("a"), calls.get(1).keySet());
+            assertEquals(form, Collections.singleton("b"), calls.get(2).keySet());
+            // As from an add: an override that takes a lock of its own takes it before the machine's on every path.
+            assertEquals(form, asList(false, false, false), isLockHeldAtCall);
+            assertTrue(form, machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_SubclassDoesNotDeleteInDeletePatternRule_THEN_DeleteOfJsonKeepsRule() throws Exception {
+        final String or = "{\"$or\": [{\"a\": [\"x\"]}, {\"b\": [\"y\"]}]}";
+        for (final String form : asList("String", "Reader", "InputStream")) {
+            final List<Map<String, List<Patterns>>> calls = new ArrayList<>();
+            final Machine machine = new Machine() {
+                @Override
+                public void deletePatternRule(final String name, final Map<String, List<Patterns>> namevals) {
+                    calls.add(namevals);
+                }
+            };
+            machine.addRule("r", or);
+
+            deleteRuleAs(form, machine, "r", or);
+
+            assertEquals(form, 2, calls.size());
+            assertEquals(form, only("r"), matches(machine, "{\"a\": \"x\"}"));
+            assertEquals(form, only("r"), matches(machine, "{\"b\": \"y\"}"));
+        }
+    }
+
+    @Test
+    public void WHEN_DeletePatternRuleTakesSubRuleOffNameState_THEN_LockOfMachineIsHeld() throws Exception {
+        final Patterns x = Patterns.exactMatch("\"x\"");
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            final List<Boolean> isLockHeldAtChange = new ArrayList<>();
+            final NameState nameStateOfX = new NameState() {
+                @Override
+                boolean deleteSubRule(final SubRuleContext subRuleId, final Patterns pattern,
+                                      final boolean isTerminal) {
+                    isLockHeldAtChange.add(Thread.holdsLock(machine));
+                    return super.deleteSubRule(subRuleId, pattern, isTerminal);
+                }
+            };
+            machine.addRule("q", "{\"a\": [\"z\"]}");
+            assertSame(nameStateOfX, machine.getStartState().getTransitionOn("a").addPattern(x, nameStateOfX));
+            machine.addRule("r", "{\"a\": [\"x\"]}");
+
+            machine.deletePatternRule("r", Collections.singletonMap("a", Collections.singletonList(x)));
+
+            assertFalse(isLockHeldAtChange.isEmpty());
+            assertFalse(isLockHeldAtChange.contains(false));
+            assertEquals(Collections.emptySet(), matches(machine, "{\"a\": \"x\"}"));
+            machine.deleteRule("q", "{\"a\": [\"z\"]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteHasNullPatternBehindPatternOfRule_THEN_DeleteThrowsAndMachineIsUnchanged()
+            throws Exception {
+        final List<Patterns> x = Collections.singletonList(Patterns.exactMatch("\"x\""));
+        final List<Patterns> xAndNull = asList(Patterns.exactMatch("\"x\""), null);
+        final List<Patterns> one = Collections.singletonList(Patterns.exactMatch("\"1\""));
+        final List<Patterns> oneAndNull = asList(Patterns.exactMatch("\"1\""), null);
+        final List<Map<String, List<Patterns>>> deletes = asList(Collections.singletonMap("a", xAndNull),
+                twoFieldPatternRule(xAndNull, one), twoFieldPatternRule(x, oneAndNull));
+        for (int i = 0; i < deletes.size(); i++) {
+            final String rule = i == 0 ? "{\"a\": [\"x\", \"y\"]}" : TWO_FIELD_RULE;
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r", rule);
+                final int objectCount = machine.approximateObjectCount(MAX_OBJECT_COUNT);
+                final String context = "delete " + i;
+
+                try {
+                    machine.deletePatternRule("r", deletes.get(i));
+                    fail(context + ": expected NullPointerException");
+                } catch (NullPointerException expected) {
+                    // The delete looks for the sub-rules of every pattern before it changes one.
+                }
+
+                assertEquals(context, objectCount, machine.approximateObjectCount(MAX_OBJECT_COUNT));
+                for (final List<String> combination : CartesianProduct.of(asList(asList("x", "y"), asList("1", "2")))) {
+                    assertEquals(context + " " + combination, only("r"),
+                            matches(machine, twoFieldEvent(combination.get(0), combination.get(1))));
+                }
+                machine.deleteRule("r", rule);
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteCannotLookUpPatternWhereNoSubRuleOfNameLeads_THEN_DeleteReturnsAndNothingChanges()
+            throws Exception {
+        final List<Patterns> x = Collections.singletonList(Patterns.exactMatch("\"x\""));
+        final List<Patterns> unparsable = Collections.singletonList(Patterns.wildcardMatch("a**b"));
+        final Map<String, List<Patterns>> withNullList = new HashMap<>();
+        withNullList.put("a", x);
+        withNullList.put("b", null);
+        final List<Map<String, List<Patterns>>> deletes = asList(withNullList,
+                twoFieldPatternRule(x, asList(Patterns.exactMatch("\"1\""), null)), twoFieldPatternRule(x, unparsable));
+        for (int i = 0; i < deletes.size(); i++) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                final String context = "delete " + i;
+                // Only the sub-rule of q is on the transition of a=x, so no delete under another name reads the
+                // patterns of b.
+                machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"1\"]}");
+                machine.addRule("q", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                final int objectCount = machine.approximateObjectCount(MAX_OBJECT_COUNT);
+
+                machine.deletePatternRule("r", deletes.get(i));
+                machine.deletePatternRule("never added", deletes.get(i));
+                machine.deletePatternRule(null, deletes.get(i));
+
+                assertEquals(context, objectCount, machine.approximateObjectCount(MAX_OBJECT_COUNT));
+                assertEquals(context, only("q"), matches(machine, twoFieldEvent("x", "1")));
+                assertEquals(context, only("r"), matches(machine, twoFieldEvent("y", "1")));
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AnyPartOfAnyRuleOfThreeFieldsIsDeleted_THEN_ExactlyTheNamedCombinationsStopMatching()
+            throws Exception {
+        final List<String> keys = asList("a", "b", "c");
+        final List<String> values = asList("\"1\"", "\"2\"", "\"3\"");
+        // The 343 rules that give each key one, two or three of the values, each as a mask of its values for
+        // each key, and the 27 events with one value for each key.
+        final List<int[]> masks = new ArrayList<>();
+        final List<Map<String, List<String>>> rules = new ArrayList<>();
+        for (int a = 1; a < 8; a++) {
+            for (int b = 1; b < 8; b++) {
+                for (int c = 1; c < 8; c++) {
+                    final int[] mask = {a, b, c};
+                    final Map<String, List<String>> rule = new HashMap<>();
+                    for (int k = 0; k < keys.size(); k++) {
+                        final List<String> valuesOfKey = new ArrayList<>();
+                        for (int v = 0; v < values.size(); v++) {
+                            if ((mask[k] & 1 << v) != 0) {
+                                valuesOfKey.add(values.get(v));
+                            }
+                        }
+                        rule.put(keys.get(k), valuesOfKey);
+                    }
+                    masks.add(mask);
+                    rules.add(rule);
+                }
+            }
+        }
+        final List<int[]> eventValues = new ArrayList<>();
+        final List<String> events = new ArrayList<>();
+        for (int a = 0; a < 3; a++) {
+            for (int b = 0; b < 3; b++) {
+                for (int c = 0; c < 3; c++) {
+                    eventValues.add(new int[] {a, b, c});
+                    events.add("{\"a\": " + values.get(a) + ", \"b\": " + values.get(b) + ", \"c\": "
+                            + values.get(c) + "}");
+                }
+            }
+        }
+        for (final boolean isReuse : asList(false, true)) {
+            for (int added = 0; added < rules.size(); added++) {
+                for (int deleted = 0; deleted < rules.size(); deleted++) {
+                    final Machine machine = Machine.builder().withAdditionalNameStateReuse(isReuse).build();
+                    machine.addRule("r", rules.get(added));
+                    machine.deleteRule("r", rules.get(deleted));
+                    int keptCombinations = 0;
+                    for (int e = 0; e < events.size(); e++) {
+                        boolean isAdded = true;
+                        boolean isDeleted = true;
+                        for (int k = 0; k < keys.size(); k++) {
+                            isAdded &= (masks.get(added)[k] & 1 << eventValues.get(e)[k]) != 0;
+                            isDeleted &= (masks.get(deleted)[k] & 1 << eventValues.get(e)[k]) != 0;
+                        }
+                        if ((isAdded && !isDeleted) != !machine.rulesForJSONEvent(events.get(e)).isEmpty()) {
+                            fail("reuse " + isReuse + ", add " + rules.get(added) + ", delete " + rules.get(deleted)
+                                    + ", event " + events.get(e) + ": " + machine.rulesForJSONEvent(events.get(e)));
+                        }
+                        if (isAdded && !isDeleted) {
+                            keptCombinations++;
+                        }
+                    }
+                    // No two sub-rules hold the same combination: together they hold as many as are kept.
+                    final SubRuleContext.Generator generator = machine.getSubRuleContextGenerator();
+                    int combinationsOfSubRules = 0;
+                    for (final SubRuleContext subRuleId : generator.liveIdsOfName("r")) {
+                        int combinations = 1;
+                        for (int k = 0; k < keys.size(); k++) {
+                            combinations *= generator.getPatterns(subRuleId, k).size();
+                        }
+                        combinationsOfSubRules += combinations;
+                    }
+                    if (combinationsOfSubRules != keptCombinations) {
+                        fail("reuse " + isReuse + ", add " + rules.get(added) + ", delete " + rules.get(deleted)
+                                + ": the sub-rules hold " + combinationsOfSubRules + " combinations, and "
+                                + keptCombinations + " are kept");
+                    }
+                    machine.deleteRule("r", rules.get(added));
+                    if (!machine.isEmpty()) {
+                        fail("reuse " + isReuse + ", add " + rules.get(added) + ", delete " + rules.get(deleted)
+                                + ": not empty after the delete of the whole rule");
+                    }
+                }
+            }
         }
     }
 }
