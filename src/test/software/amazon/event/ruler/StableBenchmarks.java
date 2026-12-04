@@ -124,8 +124,15 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  * {@code "<kkkk>x"}, a prefix equals-ignore-case rule and then an exact rule on
  * the same value, in one machine on one field, scanned with synthetic events
  * that match both rules. There the exact rule continues past the byte that
- * holds the ignore-case match of {@code x} and {@code X}. Not a replacement
- * for the JMH benchmarks in {@code jmh/} — those are the right tool for
+ * holds the ignore-case match of {@code x} and {@code X}. Also
+ * {@code DELETE_OF_PART} and {@code DELETE_OF_PART_THEN_ADD}: 2,000 rules of
+ * two fields with two values each. One combination is deleted from each rule,
+ * which leaves the rule name two sub-rules, and in the second set each rule is
+ * then added again whole. Both scan events that match the combinations that
+ * the delete leaves. Before the scan, both read the combination that the
+ * delete names: no rule matches it after the delete, and its rule matches it
+ * after the rule is added again. No other rule set deletes a rule. Not
+ * a replacement for the JMH benchmarks in {@code jmh/} — those are the right tool for
  * publication numbers. This is the right tool for <em>"did my change regress
  * anything?"</em> during CR.
  */
@@ -167,6 +174,15 @@ public class StableBenchmarks {
     private static final String[] PREFIX_EIC_THEN_EXACT_RULES = prefixEicThenExactRules();
     private static final int[] PREFIX_EIC_THEN_EXACT_MATCHES = prefixEicThenExactMatches();
     private static final List<String> PREFIX_EIC_THEN_EXACT_EVENTS = prefixEicThenExactEvents();
+
+    private static final String[] DELETE_OF_PART_RULES = deleteOfPartRules();
+    private static final int[] DELETE_OF_PART_MATCHES = deleteOfPartMatches();
+    private static final List<String> DELETE_OF_PART_EVENTS = deleteOfPartEvents();
+
+    /** What a rule set does to its machine after its rules are added and before the scan is timed. */
+    private interface AfterAdds {
+        void apply(Machine machine) throws Exception;
+    }
 
     private final List<String> citylots2 = new ArrayList<>();
 
@@ -227,6 +243,12 @@ public class StableBenchmarks {
         maybeRun("PREFIX_EIC_THEN_EXACT",
                 PREFIX_EIC_THEN_EXACT_RULES, PREFIX_EIC_THEN_EXACT_MATCHES,
                 PREFIX_EIC_THEN_EXACT_EVENTS, only, warmup, measure, verbose);
+        maybeRun("DELETE_OF_PART",
+                DELETE_OF_PART_RULES, DELETE_OF_PART_MATCHES, DELETE_OF_PART_EVENTS,
+                StableBenchmarks::deletePartOfEachRule, only, warmup, measure, verbose);
+        maybeRun("DELETE_OF_PART_THEN_ADD",
+                DELETE_OF_PART_RULES, DELETE_OF_PART_MATCHES, DELETE_OF_PART_EVENTS,
+                StableBenchmarks::deletePartOfEachRuleAndAddItAgain, only, warmup, measure, verbose);
 
         maybeWriteCsv();
     }
@@ -271,19 +293,27 @@ public class StableBenchmarks {
                           List<String> only, int warmupPasses, int measurePasses,
                           boolean verbose)
             throws Exception {
+        maybeRun(label, rules, expectedMatches, events, machine -> { }, only, warmupPasses, measurePasses,
+                verbose);
+    }
+
+    private void maybeRun(String label, String[] rules, int[] expectedMatches, List<String> events,
+                          AfterAdds afterAdds, List<String> only, int warmupPasses, int measurePasses,
+                          boolean verbose)
+            throws Exception {
         if (only != null && !matchesOnlyFilter(label, only)) {
             return;
         }
-        runRuleType(label, rules, expectedMatches, events, warmupPasses, measurePasses, verbose);
+        runRuleType(label, rules, expectedMatches, events, afterAdds, warmupPasses, measurePasses, verbose);
     }
 
     private void runRuleType(String label, String[] rules, int[] expectedMatches, List<String> events,
-                             int warmupPasses, int measurePasses, boolean verbose)
+                             AfterAdds afterAdds, int warmupPasses, int measurePasses, boolean verbose)
             throws Exception {
         List<Double> samples = new ArrayList<>(measurePasses);
 
         for (int i = 0; i < warmupPasses; i++) {
-            double eps = timeOnePass(rules, expectedMatches, events);
+            double eps = timeOnePass(rules, expectedMatches, events, afterAdds);
             if (verbose) {
                 System.out.printf(Locale.ROOT,
                         "  [%s] warmup %d/%d: %.1f events/sec%n",
@@ -292,7 +322,7 @@ public class StableBenchmarks {
         }
 
         for (int i = 0; i < measurePasses; i++) {
-            double eps = timeOnePass(rules, expectedMatches, events);
+            double eps = timeOnePass(rules, expectedMatches, events, afterAdds);
             samples.add(eps);
             if (verbose) {
                 System.out.printf(Locale.ROOT,
@@ -322,13 +352,14 @@ public class StableBenchmarks {
      * the events. Each pass compiles the rules from scratch, so compile cost
      * is included. Returns events/sec for the scan.
      */
-    private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events)
+    private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events, AfterAdds afterAdds)
             throws Exception {
         Machine machine = new Machine();
         int[] gotCounts = new int[rules.length];
         for (int i = 0; i < rules.length; i++) {
             machine.addRule("r" + i, rules[i]);
         }
+        afterAdds.apply(machine);
 
         long before = System.nanoTime();
         for (String event : events) {
@@ -405,6 +436,67 @@ public class StableBenchmarks {
 
     private static List<String> prefixEicThenExactEvents() {
         return syntheticEvents(StableBenchmarks::prefixEicThenExactValue);
+    }
+
+    private static String deleteOfPartValue(int k, char last) {
+        return String.format(Locale.ROOT, "%04d%c", k, last);
+    }
+
+    private static String[] deleteOfPartRules() {
+        String[] rules = new String[SYNTHETIC_VALUE_COUNT];
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            rules[k] = "{\"a\": [\"" + deleteOfPartValue(k, 'x') + "\", \"" + deleteOfPartValue(k, 'y')
+                    + "\"], \"b\": [\"1\", \"2\"]}";
+        }
+        return rules;
+    }
+
+    private static void deletePartOfEachRule(Machine machine) throws Exception {
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            machine.deleteRule("r" + k, "{\"a\": [\"" + deleteOfPartValue(k, 'x') + "\"], \"b\": [\"1\"]}");
+        }
+        checkDeletedCombinations(machine, false);
+    }
+
+    private static void deletePartOfEachRuleAndAddItAgain(Machine machine) throws Exception {
+        deletePartOfEachRule(machine);
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            machine.addRule("r" + k, DELETE_OF_PART_RULES[k]);
+        }
+        checkDeletedCombinations(machine, true);
+    }
+
+    // The timed scan has no event of the combination that deletePartOfEachRule names, so this reads it, before
+    // the scan: no rule matches it after the delete, and its rule matches it after the rule is added again.
+    private static void checkDeletedCombinations(Machine machine, boolean isAddedAgain) throws Exception {
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            List<String> expected = isAddedAgain ? Collections.singletonList("r" + k) : Collections.emptyList();
+            List<String> got = machine.rulesForJSONEvent(
+                    "{\"a\": \"" + deleteOfPartValue(k, 'x') + "\", \"b\": \"1\"}");
+            if (!expected.equals(got)) {
+                throw new AssertionError("deleted combination of rule " + k + ": expected=" + expected
+                        + " got=" + got);
+            }
+        }
+    }
+
+    private static int[] deleteOfPartMatches() {
+        int[] matches = new int[SYNTHETIC_VALUE_COUNT];
+        Arrays.fill(matches, 2 * SYNTHETIC_EVENT_REPEATS);
+        return matches;
+    }
+
+    // Two of the three combinations that the delete leaves each rule: one of the sub-rule that stays, and the one
+    // of the sub-rule that the delete makes.
+    private static List<String> deleteOfPartEvents() {
+        List<String> events = new ArrayList<>(2 * SYNTHETIC_VALUE_COUNT * SYNTHETIC_EVENT_REPEATS);
+        for (int repeat = 0; repeat < SYNTHETIC_EVENT_REPEATS; repeat++) {
+            for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+                events.add("{\"a\": \"" + deleteOfPartValue(k, 'y') + "\", \"b\": \"1\"}");
+                events.add("{\"a\": \"" + deleteOfPartValue(k, 'x') + "\", \"b\": \"2\"}");
+            }
+        }
+        return events;
     }
 
     // --- CSV output ----------------------------------------------------

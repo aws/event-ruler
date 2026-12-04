@@ -997,7 +997,7 @@ Events are processed at over 220K/second except for:
 
 ### Running the benchmarks
 
-Two matching-throughput harnesses are available. Both run the same `citylots2` rule types against the `citylots2` dataset. `Benchmarks` also runs combined rule sets (`PARTIAL_COMBO`, `COMBO`). `StableBenchmarks` also runs synthetic rule sets on synthetic events (`MULTI_BYTE_WILDCARD_EIC`, `PREFIX_EIC_THEN_EXACT`), which build machine shapes that no `citylots2` rule set builds. The complexity evaluator has its own pair of classes, described at the end of this section.
+Two matching-throughput harnesses are available. Both run the same `citylots2` rule types against the `citylots2` dataset. `Benchmarks` also runs combined rule sets (`PARTIAL_COMBO`, `COMBO`). `StableBenchmarks` also runs synthetic rule sets on synthetic events (`MULTI_BYTE_WILDCARD_EIC`, `PREFIX_EIC_THEN_EXACT`, `DELETE_OF_PART`, `DELETE_OF_PART_THEN_ADD`), which build machine shapes that no `citylots2` rule set builds. The complexity evaluator has its own pair of classes, described at the end of this section.
 
 **[`Benchmarks.java`](src/test/software/amazon/event/ruler/Benchmarks.java)** — single-shot per rule type. Fast, but JVM warmup cost makes single-pass variance between runs of the same code routinely hit 10-20%. Good for eyeballing a large change; not reliable for detecting small regressions.
 
