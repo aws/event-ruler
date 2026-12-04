@@ -218,10 +218,10 @@ public class MachineUpdateCostTest {
         measure(machine -> machine.addPatternRule(name("r"),
                         rule("a", values("x", 0, patternsPerKey), "b", values("y", 0, patternsPerKey))),
                 machine -> machine.deletePatternRule(name("r"), rule("a", values("x", 1, 2), "b", values("y", 1, 2))),
-                // The delete looks up the named pattern of the first key four times and its first kept pattern
-                // once, the first pattern of the last key twice and each other pattern of the last key once. It
-                // does not look patterns up again for each combination.
-                () -> assertAtMost("value reads of patterns", patternsPerKey + 6, PATTERN_VALUE_READS.get()));
+                // The delete looks up the named pattern and the first kept pattern of the first key, and each
+                // pattern of the last key. It keeps where a pattern leads for the length of the call: without that
+                // it looks up the named pattern four times and the first pattern of the last key twice.
+                () -> assertAtMost("value reads of patterns", patternsPerKey + 2, PATTERN_VALUE_READS.get()));
     }
 
     @Test

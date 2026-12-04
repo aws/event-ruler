@@ -43,10 +43,11 @@ final class SubRuleUpdater {
                                     final Map<String, List<Patterns>> namevals) {
         final List<String> deletedKeys = new ArrayList<>();
         final Map<String, Set<Patterns>> patternSets = new HashMap<>();
+        final NameStateLookup lookup = new NameStateLookup();
         // Every sub-rule is found before one of them is changed, because a delete from a sub-rule can add
         // sub-rules to the rule name.
-        for (final SubRuleContext subRuleId : findSubRulesToDeleteFrom(ruleName, keys, namevals)) {
-            deleteFromSubRule(ruleName, subRuleId, keys, namevals, patternSets, deletedKeys);
+        for (final SubRuleContext subRuleId : findSubRulesToDeleteFrom(ruleName, keys, namevals, lookup)) {
+            deleteFromSubRule(ruleName, subRuleId, keys, namevals, patternSets, lookup, deletedKeys);
         }
         return deletedKeys;
     }
@@ -55,7 +56,8 @@ final class SubRuleUpdater {
     // them for every key.
     private Set<SubRuleContext> findSubRulesToDeleteFrom(final Object ruleName,
                                                          final List<String> keys,
-                                                         final Map<String, List<Patterns>> patterns) {
+                                                         final Map<String, List<Patterns>> patterns,
+                                                         final NameStateLookup lookup) {
         final Set<SubRuleContext> foundSubRuleIds = new HashSet<>();
         final Set<SubRuleContext> subRuleIdsOfSameName =
                 ruleName == null ? null : subRuleContextGenerator.liveIdsOfName(ruleName);
@@ -76,7 +78,7 @@ final class SubRuleUpdater {
                     continue;
                 }
                 for (final Patterns pattern : patterns.get(key)) {
-                    for (final NameState nextNameState : GenericMachine.nextNameStates(state, key, pattern)) {
+                    for (final NameState nextNameState : lookup.nextNameStates(state, key, pattern)) {
                         final Set<SubRuleContext> subRuleIds =
                                 nextNameState.getSubRuleIdsForPattern(pattern, isTerminal);
                         if (subRuleIds != null) {
@@ -103,6 +105,7 @@ final class SubRuleUpdater {
                                    final List<String> keys,
                                    final Map<String, List<Patterns>> namevals,
                                    final Map<String, Set<Patterns>> patternSets,
+                                   final NameStateLookup lookup,
                                    final List<String> deletedKeys) {
         final Map<String, List<Patterns>> patterns = new HashMap<>();
         final Map<String, List<Patterns>> named = new HashMap<>();
@@ -145,10 +148,10 @@ final class SubRuleUpdater {
                 for (final String keyOfBlock : keys) {
                     firstPatterns.put(keyOfBlock, block.get(keyOfBlock).subList(0, 1));
                 }
-                keepsFirstBlock = isKept(ruleName, subRuleId, getTransitions(subRuleId, keys, firstPatterns))
-                        || isKept(ruleName, subRuleId, getTransitions(subRuleId, keys, block));
+                keepsFirstBlock = isKept(ruleName, subRuleId, getTransitions(subRuleId, keys, firstPatterns, lookup))
+                        || isKept(ruleName, subRuleId, getTransitions(subRuleId, keys, block, lookup));
             } else {
-                final Set<PatternTransition>[] blockTransitions = getTransitions(subRuleId, keys, block);
+                final Set<PatternTransition>[] blockTransitions = getTransitions(subRuleId, keys, block, lookup);
                 if (isKept(ruleName, subRuleId, blockTransitions)) {
                     // The new sub-rule has the rule name object of the sub-rule, and not the equal one of the delete.
                     addSubRule(subRuleContextGenerator.generate(subRuleId.getRuleName(), keys, block),
@@ -159,7 +162,7 @@ final class SubRuleUpdater {
         }
 
         if (firstBlockKeyIndex < 0 || !keepsFirstBlock) {
-            removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patterns), deletedKeys);
+            removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patterns, lookup), lookup, deletedKeys);
             subRuleContextGenerator.retire(subRuleId);
             return;
         }
@@ -167,7 +170,7 @@ final class SubRuleUpdater {
         // not have, and nothing changes on the transitions that it has.
         final List<Patterns> keptPatterns = notNamed.get(keys.get(firstBlockKeyIndex));
         removeSubRule(subRuleId, keys, getTransitionsToLeave(subRuleId, keys, firstBlockKeyIndex, named, keptPatterns,
-                patterns), deletedKeys);
+                patterns, lookup), lookup, deletedKeys);
         subRuleContextGenerator.setPatterns(subRuleId, firstBlockKeyIndex, keptPatterns);
     }
 
@@ -189,12 +192,13 @@ final class SubRuleUpdater {
                                                            final int keyIndex,
                                                            final Map<String, List<Patterns>> named,
                                                            final List<Patterns> keptPatterns,
-                                                           final Map<String, List<Patterns>> patterns) {
+                                                           final Map<String, List<Patterns>> patterns,
+                                                           final NameStateLookup lookup) {
         final Map<String, List<Patterns>> namedUpToKey = new HashMap<>();
         for (int i = 0; i < keys.size(); i++) {
             namedUpToKey.put(keys.get(i), i <= keyIndex ? named.get(keys.get(i)) : Collections.emptyList());
         }
-        final Set<PatternTransition>[] transitions = getTransitions(subRuleId, keys, namedUpToKey);
+        final Set<PatternTransition>[] transitions = getTransitions(subRuleId, keys, namedUpToKey, lookup);
         for (int i = 0; i < keyIndex; i++) {
             transitions[i].clear();
         }
@@ -218,7 +222,7 @@ final class SubRuleUpdater {
                     patternsToAsk = keptPatterns;
                 }
                 if (!isOnAnyPattern(subRuleId, nextNameState, patternsToAsk)) {
-                    collectTransitions(nextNameState, keys, keyIndex + 1, patterns, subRuleId, transitions);
+                    collectTransitions(nextNameState, keys, keyIndex + 1, patterns, subRuleId, lookup, transitions);
                 }
             }
         }
@@ -242,22 +246,24 @@ final class SubRuleUpdater {
     private void removeSubRule(final SubRuleContext subRuleId,
                                final List<String> keys,
                                final Set<PatternTransition>[] transitionsForEachKey,
+                               final NameStateLookup lookup,
                                final List<String> deletedKeys) {
         for (int i = keys.size() - 1; i >= 0; i--) {
             final boolean isTerminal = i + 1 == keys.size();
             for (final PatternTransition transition : transitionsForEachKey[i]) {
                 transition.getNextNameState().deleteSubRule(subRuleId, transition.getPattern(), isTerminal);
-                deletePatternThatNoNameStateReferences(transition, keys.get(i), deletedKeys);
+                deletePatternThatNoNameStateReferences(transition, keys.get(i), lookup, deletedKeys);
             }
         }
     }
 
     private void deletePatternThatNoNameStateReferences(final PatternTransition transition,
                                                         final String key,
+                                                        final NameStateLookup lookup,
                                                         final List<String> deletedKeys) {
         final NameState state = transition.getPreviousNameState();
         final Patterns pattern = transition.getPattern();
-        if (GenericMachine.noNameStateContainsPattern(GenericMachine.nextNameStates(state, key, pattern), pattern)) {
+        if (GenericMachine.noNameStateContainsPattern(lookup.nextNameStates(state, key, pattern), pattern)) {
             final boolean isTransitionRemoved = GenericMachine.deletePattern(state, key, pattern);
             if (isTransitionRemoved) {
                 deletedKeys.add(key);
@@ -268,12 +274,13 @@ final class SubRuleUpdater {
 
     private Set<PatternTransition>[] getTransitions(final SubRuleContext subRuleId,
                                                     final List<String> keys,
-                                                    final Map<String, List<Patterns>> patterns) {
+                                                    final Map<String, List<Patterns>> patterns,
+                                                    final NameStateLookup lookup) {
         final Set<PatternTransition>[] transitionsForEachKey = new Set[keys.size()];
         for (int i = 0; i < keys.size(); i++) {
             transitionsForEachKey[i] = new HashSet<>();
         }
-        collectTransitions(startState, keys, 0, patterns, subRuleId, transitionsForEachKey);
+        collectTransitions(startState, keys, 0, patterns, subRuleId, lookup, transitionsForEachKey);
         return transitionsForEachKey;
     }
 
@@ -282,12 +289,13 @@ final class SubRuleUpdater {
                                     final int keyIndex,
                                     final Map<String, List<Patterns>> patterns,
                                     final SubRuleContext subRuleId,
+                                    final NameStateLookup lookup,
                                     final Set<PatternTransition>[] transitionsForEachKey) {
         final String key = keys.get(keyIndex);
         final boolean isTerminal = keyIndex + 1 == keys.size();
         final Set<NameState> nextNameStatesOfSubRule = new HashSet<>();
         for (final Patterns pattern : patterns.get(key)) {
-            for (final NameState nextNameState : GenericMachine.nextNameStates(state, key, pattern)) {
+            for (final NameState nextNameState : lookup.nextNameStates(state, key, pattern)) {
                 final Set<SubRuleContext> subRuleIds = nextNameState.getSubRuleIdsForPattern(pattern, isTerminal);
                 if (subRuleIds != null && subRuleIds.contains(subRuleId)) {
                     transitionsForEachKey[keyIndex].add(new PatternTransition(state, pattern, nextNameState));
@@ -297,7 +305,8 @@ final class SubRuleUpdater {
         }
         if (!isTerminal) {
             for (final NameState nextNameState : nextNameStatesOfSubRule) {
-                collectTransitions(nextNameState, keys, keyIndex + 1, patterns, subRuleId, transitionsForEachKey);
+                collectTransitions(nextNameState, keys, keyIndex + 1, patterns, subRuleId, lookup,
+                        transitionsForEachKey);
             }
         }
     }
@@ -489,6 +498,7 @@ final class SubRuleUpdater {
         }
         subRuleContextGenerator.setPatterns(oldest, keys, patterns);
         addSubRule(oldest, transitionsForEachKey);
+        final NameStateLookup lookup = new NameStateLookup();
         // One of the others can be the last sub-rule behind a NameState that the sub-rule to add does not lead to,
         // of a pattern that leads to several. A key that only such a NameState used is then no longer used.
         for (final SubRuleContext subRuleId : heldSubRuleIds) {
@@ -497,7 +507,8 @@ final class SubRuleUpdater {
                 for (int i = 0; i < keys.size(); i++) {
                     patternsOfSubRule.put(keys.get(i), subRuleContextGenerator.getPatterns(subRuleId, i));
                 }
-                removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patternsOfSubRule), deletedKeys);
+                removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patternsOfSubRule, lookup), lookup,
+                        deletedKeys);
                 subRuleContextGenerator.retire(subRuleId);
             }
         }
@@ -571,5 +582,30 @@ final class SubRuleUpdater {
 
     private static Set<SubRuleContext> getSubRuleIds(final PatternTransition transition, final boolean isTerminal) {
         return transition.getNextNameState().getSubRuleIdsForPattern(transition.getPattern(), isTerminal);
+    }
+
+    /**
+     * The NameStates that patterns lead to, kept for the length of one deletePatternRule call, or of one
+     * addPatternRule call that takes sub-rules off transitions: such a call asks for the same ones several times.
+     * A NameState is always asked about with the same key, the one after the keys that lead to it, so the key is
+     * not kept.
+     * The answer for a pattern stays when the call deletes the pattern from its matcher. No NameState of the answer
+     * has a sub-rule for the pattern then, so whoever asks again finds no sub-rule there.
+     */
+    private static final class NameStateLookup {
+
+        private final Map<NameState, Map<Patterns, Set<NameState>>> nextNameStates = new HashMap<>();
+        // An address range and a number range with equal bounds are equal patterns, and where they lead can differ.
+        private final Map<NameState, Map<Patterns, Set<NameState>>> nextNameStatesOfAddressRanges = new HashMap<>();
+
+        Set<NameState> nextNameStates(final NameState state, final String key, final Patterns pattern) {
+            return answersFor(pattern).computeIfAbsent(state, k -> new HashMap<>())
+                    .computeIfAbsent(pattern, k -> GenericMachine.nextNameStates(state, key, pattern));
+        }
+
+        private Map<NameState, Map<Patterns, Set<NameState>>> answersFor(final Patterns pattern) {
+            return pattern instanceof Range && ((Range) pattern).isCIDR
+                    ? nextNameStatesOfAddressRanges : nextNameStates;
+        }
     }
 }
