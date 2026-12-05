@@ -1,0 +1,61 @@
+# Attaches the release bundle, event-ruler-<version>-bundle.zip, to a GitHub
+# release once Maven Central serves that version. scripts/release_bundle.py
+# says what the bundle holds and builds it from Maven Central's files.
+#
+# Triggers:
+#   - A schedule. A version reaches Maven Central when a maintainer publishes
+#     the deployment that release.yml uploaded, which can be hours after the
+#     GitHub release is created. Each scheduled run looks at the newest
+#     GitHub releases and attaches the bundle to each one that has none and
+#     whose version Maven Central serves. Otherwise it does nothing.
+#   - Manual dispatch with a tag: attaches the bundle to that release, for a
+#     release from v2.0.0 on that the schedule no longer looks at, or to skip
+#     the wait for the next scheduled run.
+#
+# The workflow never creates, edits or publishes a release.
+#
+# GitHub disables scheduled workflows in a public repository after 60 days
+# without repository activity. release.yml warns when this one is disabled;
+# re-enable it from the Actions tab.
+name: Release bundle
+
+permissions: {}
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the bundle to, for example v2.3.0"
+        required: true
+        type: string
+
+concurrency:
+  group: release-bundle
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  attach:
+    if: github.repository == 'aws/event-ruler'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Attach the bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python3 scripts/release_bundle.py attach --tag "$TAG"
+          else
+            python3 scripts/release_bundle.py attach --recent
+          fi
