@@ -87,8 +87,9 @@ class Task {
             return;
         }
 
-        // If no candidates, that means we're on the first step, so all sub-rules are candidates.
-        if (candidateSubRuleIds == null || candidateSubRuleIds.isEmpty()) {
+        // Null is the first step, where all sub-rules are candidates. A set that is empty was emptied by a delete
+        // after the match took it as its candidates, and then no sub-rule is a candidate.
+        if (candidateSubRuleIds == null) {
             for (SubRuleContext terminalSubRuleId : terminalSubRuleIds) {
                 matchingRules.add(terminalSubRuleId.getRuleName());
             }

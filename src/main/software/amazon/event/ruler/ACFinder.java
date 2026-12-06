@@ -158,14 +158,13 @@ class ACFinder {
             return null;
         }
 
-        // If there are no candidate sub-rules, this means we are on the first NameState and must initialize the
-        // candidate sub-rules to those that used the matched pattern to transition to the next NameState.
-        if (currentCandidateSubRuleIds == null || currentCandidateSubRuleIds.isEmpty()) {
+        // Null is the first NameState, where the candidate sub-rules are those that used the matched pattern to
+        // transition to the next NameState. A set that is empty leaves no candidate, as in ACTask.
+        if (currentCandidateSubRuleIds == null) {
             return subRuleIds;
         }
 
-        // There are candidate sub-rules, so retain only those that used the matched pattern to transition to the next
-        // NameState.
+        // Retain only the candidates that used the matched pattern to transition to the next NameState.
         Set<SubRuleContext> candidateSubRuleIdsForNextStep = new HashSet<>();
         intersection(subRuleIds, currentCandidateSubRuleIds, candidateSubRuleIdsForNextStep);
         return candidateSubRuleIdsForNextStep;

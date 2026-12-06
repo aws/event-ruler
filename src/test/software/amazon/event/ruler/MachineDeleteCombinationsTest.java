@@ -21,6 +21,7 @@ import static java.util.Arrays.asList;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -1784,5 +1785,76 @@ public class MachineDeleteCombinationsTest {
                 }
             }
         }
+    }
+
+    // A match takes no lock, so a call on another thread can change the machine between two steps of the match.
+    // This NameState makes such a call on the matching thread, at one point of the match: the first time that it is
+    // asked for the matcher of a field, which is after the match took the sub-rules that led to it as its
+    // candidates and before the match reads the next field.
+    private static final class CallDuringMatchNameState extends NameState {
+        private Runnable callAtNextField;
+
+        @Override
+        ByteMachine getTransitionOn(final String token) {
+            final Runnable call = callAtNextField;
+            if (call != null) {
+                callAtNextField = null;
+                call.run();
+            }
+            return super.getTransitionOn(token);
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteEmptiesSetThatMatchHoldsAsCandidates_THEN_MatchReturnsNoRuleThatEventDoesNotMatch()
+            throws Exception {
+        // In each case only w has the value x of a, and the event has x with u's values of the other fields: no
+        // rule matches it. With two fields the emptied set is met where the rules of a last field are collected,
+        // with three where the candidates of the next field are chosen.
+        final String[][] cases = {
+                {"{\"a\": [\"y\"], \"b\": [\"3\"]}", "{\"a\": [\"x\"], \"b\": [\"1\"]}",
+                        "{\"a\": \"x\", \"b\": \"3\"}", "{\"a\": \"y\", \"b\": \"3\"}"},
+                {"{\"a\": [\"y\"], \"b\": [\"1\"], \"c\": [\"7\"]}",
+                        "{\"a\": [\"x\"], \"b\": [\"1\"], \"c\": [\"8\"]}",
+                        "{\"a\": \"x\", \"b\": \"1\", \"c\": \"7\"}", "{\"a\": \"y\", \"b\": \"1\", \"c\": \"7\"}"}};
+        for (final String[] rulesAndEvents : cases) {
+            final String u = rulesAndEvents[0];
+            final String w = rulesAndEvents[1];
+            final String eventOfNoRule = rulesAndEvents[2];
+            final String eventOfU = rulesAndEvents[3];
+            for (final String matcher : asList("structured", "not structured", "deprecated")) {
+                // With additional NameState reuse every value of a leads to one NameState, which is given here.
+                final Machine machine = Machine.builder().withAdditionalNameStateReuse(true)
+                        .withStructuredMatching(!"not structured".equals(matcher)).build();
+                final CallDuringMatchNameState nameStateOfA = new CallDuringMatchNameState();
+                machine.getStartState().addNextNameState("a", nameStateOfA);
+                machine.addRule("u", u);
+                machine.addRule("w", w);
+                final String context = matcher + ", " + w;
+                assertEquals(context, Collections.emptyList(), rulesFor(machine, matcher, eventOfNoRule));
+
+                // The delete names every pattern of w's one sub-rule, and takes it out of its sets in place.
+                nameStateOfA.callAtNextField = () -> {
+                    try {
+                        machine.deleteRule("w", w);
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                };
+                final List<String> matched = rulesFor(machine, matcher, eventOfNoRule);
+
+                assertNull(context, nameStateOfA.callAtNextField);
+                assertEquals(context, Collections.emptyList(), matched);
+                assertEquals(context, Collections.singletonList("u"), rulesFor(machine, matcher, eventOfU));
+                machine.deleteRule("u", u);
+                assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static List<String> rulesFor(final Machine machine, final String matcher, final String event)
+            throws Exception {
+        return "deprecated".equals(matcher) ? machine.rulesForEvent(event) : machine.rulesForJSONEvent(event);
     }
 }
