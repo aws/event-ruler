@@ -115,3 +115,17 @@ jobs:
           MAVEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+      # release-bundle.yml runs on a schedule, which GitHub disables after
+      # 60 days without repository activity.
+      - name: Check that the release bundle workflow is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if STATE="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release-bundle.yml" --jq .state)"; then
+            if [ "$STATE" != "active" ]; then
+              echo "::warning::The Release bundle workflow is ${STATE}. Enable it from the Actions tab, or this release gets no bundle."
+            fi
+          else
+            echo "::warning::Could not read the state of the Release bundle workflow. Check in the Actions tab that it is enabled."
+          fi
