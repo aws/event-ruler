@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -1868,6 +1869,580 @@ public class MachineDeleteCombinationsTest {
                     assertTrue(asList(deleted).toString(), machine.isEmpty());
                 }
             }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsPatternsOfFieldInAnOrder_THEN_ByteMachineLosesThemInThatOrderOnEveryMachine() {
+        // What the ByteMachine of field b holds after it lost these three patterns can depend on the order in which
+        // it lost them. The rule name has the three patterns from one add, and from two adds, so that one delete
+        // takes them from two sub-rules.
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns[] patternsOfB = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        final List<List<List<Patterns>>> addsOfB = new ArrayList<>();
+        addsOfB.add(Collections.singletonList(asList(patternsOfB)));
+        addsOfB.add(asList(asList(wildcardWithoutQuotes, wildcardWithQuotes), Collections.singletonList(block)));
+        addsOfB.add(asList(Collections.singletonList(block), asList(wildcardWithoutQuotes, wildcardWithQuotes)));
+        for (final List<List<Patterns>> adds : addsOfB) {
+            for (final Patterns[] deletedOfB : generateAllPermutations(patternsOfB.clone())) {
+                final String context = adds + ", " + asList(deletedOfB);
+                final boolean isBlockBeforeWildcard =
+                        asList(deletedOfB).indexOf(block) < asList(deletedOfB).indexOf(wildcardWithoutQuotes);
+                Boolean isEmptyOnFirstMachine = null;
+                for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                    final Machine machine = new Machine();
+                    for (final List<Patterns> patternsOfAdd : adds) {
+                        machine.addPatternRule("r", ruleOfAddressAndB(patternsOfAdd));
+                    }
+
+                    machine.deletePatternRule("r", ruleOfAddressAndB(asList(deletedOfB)));
+
+                    if (isEmptyOnFirstMachine == null) {
+                        isEmptyOnFirstMachine = machine.isEmpty();
+                    }
+                    assertEquals(context, isEmptyOnFirstMachine, machine.isEmpty());
+                    if (isBlockBeforeWildcard) {
+                        assertTrue(context, machine.isEmpty());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsPatternsOfFirstFieldInAnOrder_THEN_ByteMachineLosesThemInThatOrderOnEveryMachine() {
+        // As above, with the three patterns on the first field of the rule and one pattern on its last field.
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns[] patternsOfA = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        for (final Patterns[] deletedOfA : generateAllPermutations(patternsOfA.clone())) {
+            final String context = asList(deletedOfA).toString();
+            final boolean isBlockBeforeWildcard =
+                    asList(deletedOfA).indexOf(block) < asList(deletedOfA).indexOf(wildcardWithoutQuotes);
+            Boolean isEmptyOnFirstMachine = null;
+            for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                final Machine machine = new Machine();
+                machine.addPatternRule("r", ruleOfAAndAddress(asList(patternsOfA)));
+
+                machine.deletePatternRule("r", ruleOfAAndAddress(asList(deletedOfA)));
+
+                if (isEmptyOnFirstMachine == null) {
+                    isEmptyOnFirstMachine = machine.isEmpty();
+                }
+                assertEquals(context, isEmptyOnFirstMachine, machine.isEmpty());
+                if (isBlockBeforeWildcard) {
+                    assertTrue(context, machine.isEmpty());
+                }
+            }
+        }
+    }
+
+    private static Map<String, List<Patterns>> ruleOfAAndAddress(final List<Patterns> patternsOfA) {
+        return twoFieldPatternRule(patternsOfA, Collections.singletonList(CIDR.cidr("2001:db8::/32")));
+    }
+
+    @Test
+    public void WHEN_DeleteListsPatternsOfField_THEN_ItsByteMachineIsAskedToDeleteThemInOrderOfList() throws Exception {
+        // The ByteMachine of the first field of the rule records what it is asked to delete. The rule name has the
+        // three patterns from three adds, so one delete takes them from three sub-rules. The ranges are a number
+        // range and an address range with other bounds, and then with equal bounds, which are equal patterns.
+        final Range addresses = CIDR.cidr("192.0.2.0/24");
+        final Patterns other = Patterns.exactMatch("\"q\"");
+        for (final Range numbers : asList(Range.greaterThan("4"),
+                Range.between(addresses.bottom, addresses.openBottom, addresses.top, addresses.openTop))) {
+            final Patterns[] patternsOfIp = {numbers, other, addresses};
+            for (final Patterns[] deletedOfIp : generateAllPermutations(patternsOfIp.clone())) {
+                final Machine machine = new Machine();
+                // A rule that no delete names keeps the ByteMachine in its NameState.
+                machine.addRule("kept", "{\"ip\": [\"kept\"]}");
+                machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(numbers), "\"a\""));
+                machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(other), "\"b\""));
+                machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(addresses), "\"c\""));
+                final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "ip");
+
+                machine.deletePatternRule("r", ruleOfIpAndK(asList(deletedOfIp), "\"a\"", "\"b\"", "\"c\""));
+
+                // Ranges of the two kinds with equal bounds are equal, and their texts differ.
+                assertEquals(asList(deletedOfIp).toString(), recorder.deleted.toString());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AddWidensSubRule_THEN_ByteMachineIsAskedToDeleteLeftPatternsInOrderOfAddsList() throws Exception {
+        // The third add holds the second sub-rule of the name, which leaves the NameState that the wildcard led it
+        // to. The ByteMachine of field b in that NameState records what it is asked to delete.
+        final String withWildcard = "{\"a\": [{\"wildcard\": \"x*y\"}, \"v\"], ";
+        for (final List<String> order : asList(asList("4", "3", "2"), asList("2", "4", "3"), asList("3", "2", "4"))) {
+            final Machine machine = new Machine();
+            machine.addRule("r", "{\"a\": [\"v\"], \"b\": [\"1\"]}");
+            machine.addRule("r", withWildcard + "\"b\": [\"2\", \"3\", \"4\"]}");
+            final List<RecordingByteMachine> recorders = new ArrayList<>();
+            for (final NameState nameState : machine.getStartState().getTransitionOn("a")
+                    .findAllPatterns(Patterns.wildcardMatch("\"x*y\""))) {
+                final RecordingByteMachine recorder = recordDeletes(nameState, "b");
+                recorders.add(recorder);
+            }
+            assertEquals(1, recorders.size());
+            final List<Patterns> expected = new ArrayList<>();
+            final List<String> valuesOfB = new ArrayList<>(order);
+            valuesOfB.add("1");
+            for (final String value : order) {
+                expected.add(Patterns.exactMatch('"' + value + '"'));
+            }
+
+            machine.addRule("r", withWildcard + "\"b\": " + jsonList(valuesOfB) + "}");
+
+            assertEquals(order.toString(), expected, recorders.get(0).deleted);
+            // The deleted patterns are the objects of the add's list, which the widened sub-rule now holds, and not
+            // the equal objects of the sub-rule that left.
+            final SubRuleContext.Generator generator = machine.getSubRuleContextGenerator();
+            assertEquals(1, generator.liveIdsOfName("r").size());
+            final List<Patterns> patternsOfB =
+                    generator.getPatterns(generator.liveIdsOfName("r").iterator().next(), 1);
+            for (int i = 0; i < order.size(); i++) {
+                assertSame(order.toString(), patternsOfB.get(i), recorders.get(0).deleted.get(i));
+            }
+        }
+    }
+
+    // Stands in a NameState in the place of a ByteMachine, and records the patterns that it is asked to delete. It
+    // does not hand a match on, so no test matches an event behind it.
+    private static final class RecordingByteMachine extends ByteMachine {
+        private final ByteMachine held;
+        private final List<Patterns> deleted;
+
+        // Recorders that get one list record into it in the order of the calls.
+        RecordingByteMachine(final ByteMachine held, final List<Patterns> deleted) {
+            this.held = held;
+            this.deleted = deleted;
+        }
+
+        @Override
+        NameState addPattern(final Patterns pattern, final NameState nameState) {
+            return held.addPattern(pattern, nameState);
+        }
+
+        @Override
+        Set<NameState> findAllPatterns(final Patterns pattern) {
+            return held.findAllPatterns(pattern);
+        }
+
+        @Override
+        void deletePattern(final Patterns pattern) {
+            deleted.add(pattern);
+            held.deletePattern(pattern);
+        }
+
+        @Override
+        boolean isEmpty() {
+            return held.isEmpty();
+        }
+    }
+
+    private static RecordingByteMachine recordDeletes(final NameState state, final String key) {
+        return recordDeletes(state, key, new ArrayList<>());
+    }
+
+    private static RecordingByteMachine recordDeletes(final NameState state, final String key,
+                                                      final List<Patterns> deleted) {
+        final RecordingByteMachine recorder = new RecordingByteMachine(state.getTransitionOn(key), deleted);
+        state.addTransition(key, recorder);
+        return recorder;
+    }
+
+    @Test
+    public void WHEN_DeleteListsPatternsOfFieldBehindTwoNameStates_THEN_EachByteMachineIsAskedToDeleteThemInOrderOfList()
+            throws Exception {
+        // The two rules of the name differ in field a, so the three values of field b are in two ByteMachines.
+        final String[] named = {"1", "2", "3"};
+        for (final String[] listOfDelete : generateAllPermutations(named.clone())) {
+            final Machine machine = new Machine();
+            machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"1\", \"2\", \"3\"]}");
+            final ByteMachine byteMachineOfA = machine.getStartState().getTransitionOn("a");
+            final Set<NameState> nameStates = new HashSet<>(byteMachineOfA.findAllPatterns(Patterns.exactMatch("\"x\"")));
+            nameStates.addAll(byteMachineOfA.findAllPatterns(Patterns.exactMatch("\"y\"")));
+            assertEquals(2, nameStates.size());
+            final List<RecordingByteMachine> recorders = new ArrayList<>();
+            for (final NameState nameState : nameStates) {
+                recorders.add(recordDeletes(nameState, "b"));
+            }
+            final List<Patterns> expected = new ArrayList<>();
+            for (final String value : listOfDelete) {
+                expected.add(Patterns.exactMatch('"' + value + '"'));
+            }
+
+            machine.deleteRule("r", "{\"a\": [\"x\", \"y\"], \"b\": " + jsonList(asList(listOfDelete)) + "}");
+
+            for (final RecordingByteMachine recorder : recorders) {
+                assertEquals(asList(listOfDelete).toString(), expected, recorder.deleted);
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsAnythingButListsOfField_THEN_ItsByteMachineIsAskedToDeleteThemInOrderOfList() {
+        final Patterns firstList = Patterns.anythingButWildcard(new LinkedHashSet<>(asList("*a*", "*b*")));
+        final Patterns secondList = Patterns.anythingButPrefix(new LinkedHashSet<>(asList("c", "d")));
+        final Patterns value = Patterns.exactMatch("\"q\"");
+        final Patterns[] patternsOfA = {firstList, secondList, value};
+        for (final Patterns[] deletedOfA : generateAllPermutations(patternsOfA.clone())) {
+            final Machine machine = new Machine();
+            // A rule that no delete names keeps the ByteMachine in its NameState.
+            machine.addPatternRule("kept", Collections.singletonMap("a",
+                    Collections.singletonList(Patterns.exactMatch("\"kept\""))));
+            machine.addPatternRule("r", Collections.singletonMap("a", asList(patternsOfA)));
+            final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+
+            machine.deletePatternRule("r", Collections.singletonMap("a", asList(deletedOfA)));
+
+            assertEquals(asList(deletedOfA).toString(), deletedOfA.length, recorder.deleted.size());
+            for (int i = 0; i < deletedOfA.length; i++) {
+                assertSame(asList(deletedOfA).toString(), deletedOfA[i], recorder.deleted.get(i));
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesRuleOfThreeFields_THEN_PatternsOfEachLaterFieldAreDeletedFirst() throws Exception {
+        final Machine machine = new Machine();
+        final List<Patterns> deleted = new ArrayList<>();
+        // A rule that no delete names keeps the ByteMachine of field a in its NameState.
+        machine.addRule("kept", "{\"a\": [\"kept\"]}");
+        machine.addRule("r", "{\"a\": [\"v\"], \"b\": [\"w\"], \"c\": [\"1\", \"2\"]}");
+        final RecordingByteMachine recorderOfA = recordDeletes(machine.getStartState(), "a", deleted);
+        final Set<NameState> nameStatesOfV = recorderOfA.findAllPatterns(Patterns.exactMatch("\"v\""));
+        assertEquals(1, nameStatesOfV.size());
+        final RecordingByteMachine recorderOfB = recordDeletes(nameStatesOfV.iterator().next(), "b", deleted);
+        final Set<NameState> nameStatesOfW = recorderOfB.findAllPatterns(Patterns.exactMatch("\"w\""));
+        assertEquals(1, nameStatesOfW.size());
+        recordDeletes(nameStatesOfW.iterator().next(), "c", deleted);
+
+        machine.deleteRule("r", "{\"a\": [\"v\"], \"b\": [\"w\"], \"c\": [\"2\", \"1\"]}");
+
+        assertEquals(asList(Patterns.exactMatch("\"2\""), Patterns.exactMatch("\"1\""), Patterns.exactMatch("\"w\""),
+                Patterns.exactMatch("\"v\"")), deleted);
+    }
+
+    @Test
+    public void WHEN_DeleteOfPartReachesTwoSubRules_THEN_ByteMachineIsAskedToDeleteNamedPatternsInOrderOfList()
+            throws Exception {
+        // Each of the two sub-rules of the name keeps a value of field a that the delete does not name.
+        final String[] named = {"1", "2", "3"};
+        for (final String[] listOfDelete : generateAllPermutations(named.clone())) {
+            final Machine machine = new Machine();
+            machine.addRule("r", "{\"a\": [\"1\", \"2\", \"kept1\"], \"b\": [\"x\"]}");
+            machine.addRule("r", "{\"a\": [\"3\", \"kept2\"], \"b\": [\"x\"]}");
+            final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+            final List<Patterns> expected = new ArrayList<>();
+            for (final String value : listOfDelete) {
+                expected.add(Patterns.exactMatch('"' + value + '"'));
+            }
+
+            machine.deleteRule("r", "{\"a\": " + jsonList(asList(listOfDelete)) + ", \"b\": [\"x\"]}");
+
+            assertEquals(2, machine.getSubRuleContextGenerator().getSubRuleCount());
+            assertEquals(asList(listOfDelete).toString(), expected, recorder.deleted);
+        }
+    }
+
+    @Test
+    public void WHEN_DeletedPatternLeadsToTwoNameStates_THEN_ItsByteMachineIsAskedToDeleteItOnce() throws Exception {
+        // On the default builder a wildcard that is added again leads to a second NameState, so it has two
+        // transitions from the start state.
+        final String wildcard = "{\"wildcard\": \"x*y\"}";
+        final Machine machine = new Machine();
+        // A rule that no delete names keeps the ByteMachine in its NameState.
+        machine.addRule("kept", "{\"a\": [\"kept\"]}");
+        machine.addRule("r", "{\"a\": [" + wildcard + "], \"b\": [\"1\"]}");
+        machine.addRule("r", "{\"a\": [" + wildcard + "], \"b\": [\"2\"]}");
+        final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+        assertEquals(2, recorder.findAllPatterns(Patterns.wildcardMatch("\"x*y\"")).size());
+
+        machine.deleteRule("r", "{\"a\": [" + wildcard + "], \"b\": [\"1\", \"2\"]}");
+
+        assertEquals(Collections.singletonList(Patterns.wildcardMatch("\"x*y\"")), recorder.deleted);
+    }
+
+    @Test
+    public void WHEN_DeleteListsPatternEqualToOneOfAdd_THEN_ByteMachineIsAskedToDeletePatternOfDeletesList()
+            throws Exception {
+        // Two anything-but patterns with equal sets of values are equal patterns and two objects.
+        final Patterns added = Patterns.anythingButWildcard(new HashSet<>(asList("*aa*", "*a*")));
+        final Patterns deleted = Patterns.anythingButWildcard(new HashSet<>(asList("*aa*", "*a*")));
+        final Patterns other = Patterns.exactMatch("\"x\"");
+        // The first delete takes the whole sub-rule, the second one a part of its patterns.
+        for (final List<Patterns> addedOfA : asList(Collections.singletonList(added), asList(added, other))) {
+            final Machine machine = new Machine();
+            // A rule that no delete names keeps the ByteMachine in its NameState.
+            machine.addRule("kept", "{\"a\": [\"kept\"]}");
+            machine.addPatternRule("r", ruleOfAAndAddress(addedOfA));
+            final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+            final Patterns equalCopy = (Patterns) deleted.clone();
+
+            machine.deletePatternRule("r", ruleOfAAndAddress(asList(deleted, equalCopy)));
+
+            assertEquals(1, recorder.deleted.size());
+            assertSame(deleted, recorder.deleted.get(0));
+        }
+    }
+
+    @Test
+    public void WHEN_RulesOfNameHoldAnythingButListInTwoOrders_THEN_DeletesWithTextsOfAddsEmptyMachine()
+            throws Exception {
+        final String first = "{\"c\": [" + ANYTHING_BUT_IN_FIRST_ORDER + ", \"x\"]}";
+        final String second = "{\"c\": [" + ANYTHING_BUT_IN_SECOND_ORDER + ", \"y\"]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", first);
+            machine.addRule("r", second);
+
+            machine.deleteRule("r", second);
+            assertEquals(only("r"), matches(machine, "{\"c\": \"x\"}"));
+            assertEquals(Collections.emptySet(), matches(machine, "{\"c\": \"y\"}"));
+
+            machine.deleteRule("r", first);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    private static final String ANYTHING_BUT_IN_FIRST_ORDER =
+            "{\"anything-but\": {\"wildcard\": [\"*aa*\", \"*a*\"]}}";
+    private static final String ANYTHING_BUT_IN_SECOND_ORDER =
+            "{\"anything-but\": {\"wildcard\": [\"*a*\", \"*aa*\"]}}";
+
+    @Test
+    public void WHEN_AnythingButListComesAsTextInTwoOrders_THEN_ItsPatternsHoldEqualValuesInTwoOrders()
+            throws Exception {
+        // The compiler collects the values of such a list in a HashSet, so two orders of the text give two orders of
+        // the values only for some strings. The tests with these two texts rest on it.
+        final List<String> first = valuesOfAnythingButList(ANYTHING_BUT_IN_FIRST_ORDER);
+        final List<String> second = valuesOfAnythingButList(ANYTHING_BUT_IN_SECOND_ORDER);
+        assertEquals(new HashSet<>(first), new HashSet<>(second));
+        assertFalse(first + ", " + second, first.equals(second));
+    }
+
+    private static List<String> valuesOfAnythingButList(final String list) throws Exception {
+        final Patterns pattern = JsonRuleCompiler.compile("{\"c\": [" + list + "]}").get(0).get("c").get(0);
+        return new ArrayList<>(((AnythingButValuesSet) pattern).getValues());
+    }
+
+    @Test
+    public void WHEN_DeleteListsAnythingButListOfSecondFieldInOtherOrderThanAdd_THEN_MachineIsEmpty()
+            throws Exception {
+        final String added = "{\"a\": [\"k\"], \"c\": [" + ANYTHING_BUT_IN_FIRST_ORDER + "]}";
+        final String deleted = "{\"a\": [\"k\"], \"c\": [" + ANYTHING_BUT_IN_SECOND_ORDER + "]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", added);
+
+            machine.deleteRule("r", deleted);
+
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_RulesOfNameHoldAnythingButListOfSecondFieldInTwoOrders_THEN_DeletesOfBothEmptyMachine()
+            throws Exception {
+        final String first = "{\"a\": [\"k\"], \"c\": [" + ANYTHING_BUT_IN_FIRST_ORDER + ", \"x\"]}";
+        final String second = "{\"a\": [\"k\"], \"c\": [" + ANYTHING_BUT_IN_SECOND_ORDER + ", \"y\"]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", first);
+            machine.addRule("r", second);
+
+            machine.deleteRule("r", second);
+            assertEquals(Collections.singleton("r"), matches(machine, "{\"a\": \"k\", \"c\": \"x\"}"));
+            assertEquals(Collections.emptySet(), matches(machine, "{\"a\": \"k\", \"c\": \"y\"}"));
+
+            machine.deleteRule("r", first);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AddRemovesSubRuleThatHoldsAnythingButListInOtherOrder_THEN_DeleteOfRuleEmptiesMachine()
+            throws Exception {
+        // The third add holds the second sub-rule of the name, which leaves the NameState that the wildcard led it
+        // to. The ByteMachine of field b in that NameState holds the list of the second add, and the third add
+        // brings an equal list with its values in the other order. The test runs one order of the lists: the third
+        // add and the delete hold the list in the second order.
+        final String withWildcard = "{\"a\": [{\"wildcard\": \"x*y\"}, \"v\"], ";
+        final String third = withWildcard + "\"b\": [" + ANYTHING_BUT_IN_SECOND_ORDER + ", \"2\", \"1\"]}";
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addRule("r", "{\"a\": [\"v\"], \"b\": [\"1\"]}");
+            machine.addRule("r", withWildcard + "\"b\": [" + ANYTHING_BUT_IN_FIRST_ORDER + ", \"2\"]}");
+
+            machine.addRule("r", third);
+            assertEquals(Collections.singleton("r"), matches(machine, "{\"a\": \"xzy\", \"b\": \"1\"}"));
+
+            machine.deleteRule("r", third);
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsPartOfPatternsOfField_THEN_ItsByteMachineIsAskedToDeleteThemInOrderOfList() {
+        // The sub-rule stays, with the pattern of field a that the delete does not name, and leaves the
+        // transitions of the three that it names.
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns kept = Patterns.exactMatch("\"kept\"");
+        final Patterns[] deletedOfA = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        for (final Patterns[] listOfDelete : generateAllPermutations(deletedOfA.clone())) {
+            final Machine machine = new Machine();
+            machine.addPatternRule("r", ruleOfAAndAddress(asList(wildcardWithoutQuotes, wildcardWithQuotes, block,
+                    kept)));
+            final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+
+            machine.deletePatternRule("r", ruleOfAAndAddress(asList(listOfDelete)));
+
+            assertEquals(asList(listOfDelete), recorder.deleted);
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsPartOfPatternsOfFieldInAnOrder_THEN_ByteMachineLosesThemInThatOrderOnEveryMachine() {
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns kept = Patterns.exactMatch("\"kept\"");
+        final Patterns[] deletedOfA = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        for (final Patterns[] listOfDelete : generateAllPermutations(deletedOfA.clone())) {
+            final String context = asList(listOfDelete).toString();
+            final boolean isBlockBeforeWildcard =
+                    asList(listOfDelete).indexOf(block) < asList(listOfDelete).indexOf(wildcardWithoutQuotes);
+            Boolean isEmptyOnFirstMachine = null;
+            for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                final Machine machine = new Machine();
+                machine.addPatternRule("r", ruleOfAAndAddress(asList(wildcardWithoutQuotes, wildcardWithQuotes,
+                        block, kept)));
+
+                machine.deletePatternRule("r", ruleOfAAndAddress(asList(listOfDelete)));
+                machine.deletePatternRule("r", ruleOfAAndAddress(Collections.singletonList(kept)));
+
+                if (isEmptyOnFirstMachine == null) {
+                    isEmptyOnFirstMachine = machine.isEmpty();
+                }
+                assertEquals(context, isEmptyOnFirstMachine, machine.isEmpty());
+                if (isBlockBeforeWildcard) {
+                    assertTrue(context, machine.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteListsPartOfPatternsOfLaterField_THEN_ItsByteMachineIsAskedToDeleteThemInOrderOfList() {
+        // The second sub-rule of the name keeps the value v of field a, and leaves the NameState that the wildcard
+        // led it to. The ByteMachine of field b in that NameState records what it is asked to delete. The pattern
+        // of b that the delete does not name stays there, for the new sub-rule of the wildcard.
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns kept = Patterns.exactMatch("\"kept\"");
+        final Patterns wildcardOfA = Patterns.wildcardMatch("\"x*y\"");
+        final Patterns v = Patterns.exactMatch("\"v\"");
+        final Patterns[] deletedOfB = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        for (final Patterns[] listOfDelete : generateAllPermutations(deletedOfB.clone())) {
+            final Machine machine = new Machine();
+            machine.addPatternRule("r", twoFieldPatternRule(Collections.singletonList(v),
+                    Collections.singletonList(Patterns.exactMatch("\"1\""))));
+            machine.addPatternRule("r", twoFieldPatternRule(asList(wildcardOfA, v),
+                    asList(wildcardWithoutQuotes, wildcardWithQuotes, block, kept)));
+            final ByteMachine byteMachineOfA = machine.getStartState().getTransitionOn("a");
+            final Set<NameState> nameStatesOfWildcard = byteMachineOfA.findAllPatterns(wildcardOfA);
+            assertEquals(1, nameStatesOfWildcard.size());
+            assertFalse(nameStatesOfWildcard.equals(byteMachineOfA.findAllPatterns(v)));
+            final NameState nameStateOfWildcard = nameStatesOfWildcard.iterator().next();
+            final RecordingByteMachine recorder = recordDeletes(nameStateOfWildcard, "b");
+
+            machine.deletePatternRule("r", twoFieldPatternRule(Collections.singletonList(wildcardOfA),
+                    asList(listOfDelete)));
+
+            assertEquals(asList(listOfDelete), recorder.deleted);
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteOfPartRemovesSubRuleWhoseRestAnotherSubRuleHolds_THEN_ByteMachineIsAskedToDeleteInOrderOfList() {
+        // The second sub-rule of the name holds the combination that the first one would keep, so the delete
+        // removes the first one whole.
+        final Patterns wildcardWithoutQuotes = Patterns.wildcardMatch("*0");
+        final Patterns wildcardWithQuotes = Patterns.wildcardMatch("\"*0*\"");
+        final Patterns block = CIDR.cidr("192.168.0.0/16");
+        final Patterns kept = Patterns.exactMatch("\"kept\"");
+        final Patterns other = Patterns.exactMatch("\"other\"");
+        final Patterns[] deletedOfA = {wildcardWithoutQuotes, wildcardWithQuotes, block};
+        for (final Patterns[] listOfDelete : generateAllPermutations(deletedOfA.clone())) {
+            final Machine machine = new Machine();
+            machine.addPatternRule("r", ruleOfAAndAddress(asList(wildcardWithoutQuotes, wildcardWithQuotes, block,
+                    kept)));
+            machine.addPatternRule("r", ruleOfAAndAddress(asList(kept, other)));
+            final RecordingByteMachine recorder = recordDeletes(machine.getStartState(), "a");
+            assertEquals(2, machine.getSubRuleContextGenerator().getSubRuleCount());
+
+            machine.deletePatternRule("r", ruleOfAAndAddress(asList(listOfDelete)));
+
+            assertEquals(1, machine.getSubRuleContextGenerator().getSubRuleCount());
+            assertEquals(asList(listOfDelete), recorder.deleted);
+        }
+    }
+
+    private static Map<String, List<Patterns>> ruleOfAddressAndB(final List<Patterns> patternsOfB) {
+        return twoFieldPatternRule(Collections.singletonList(CIDR.cidr("2001:db8::/32")), patternsOfB);
+    }
+
+    @Test
+    public void WHEN_DeleteListsNumberRangeBeforeAddressRangeWithEqualBounds_THEN_MachineIsEmpty() {
+        // An address range and a number range with equal bounds are equal patterns, and are two patterns of a
+        // ByteMachine. The three patterns come from three adds.
+        final Range addresses = CIDR.cidr("192.0.2.0/24");
+        final Range numbers =
+                Range.between(addresses.bottom, addresses.openBottom, addresses.top, addresses.openTop);
+        final Patterns other = Patterns.exactMatch("\"q\"");
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(numbers), "\"a\""));
+            machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(other), "\"b\""));
+            machine.addPatternRule("r", ruleOfIpAndK(Collections.singletonList(addresses), "\"c\""));
+
+            machine.deletePatternRule("r",
+                    ruleOfIpAndK(asList(numbers, other, addresses), "\"a\"", "\"b\"", "\"c\""));
+
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    private static Map<String, List<Patterns>> ruleOfIpAndK(final List<Patterns> patternsOfIp, final String... k) {
+        final List<Patterns> patternsOfK = new ArrayList<>();
+        for (final String value : k) {
+            patternsOfK.add(Patterns.exactMatch(value));
+        }
+        final Map<String, List<Patterns>> rule = new HashMap<>();
+        rule.put("ip", patternsOfIp);
+        rule.put("k", patternsOfK);
+        return rule;
+    }
+
+    @Test
+    public void WHEN_RuleIsDeletedBesideRuleOnSameNameState_THEN_AddOfWildcardThatEndsInStarReturns() {
+        final Map<String, List<Patterns>> deleted = ruleOfAddressAndB(asList(Patterns.wildcardMatch("*0"),
+                Patterns.wildcardMatch("\"*0*\""), CIDR.cidr("192.168.0.0/16")));
+        final Map<String, List<Patterns>> added = twoFieldPatternRule(
+                Collections.singletonList(Patterns.exactMatch("100")),
+                Collections.singletonList(Patterns.wildcardMatch("1*")));
+        for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+            // With NameState reuse, the rules share the NameState behind field a, and so the ByteMachine of field b.
+            final Machine machine = Machine.builder().withAdditionalNameStateReuse(true).build();
+            machine.addPatternRule("deleted", deleted);
+            machine.addPatternRule("kept", Collections.singletonMap("a",
+                    Collections.singletonList(Range.greaterThanOrEqualTo("20"))));
+            machine.deletePatternRule("deleted", deleted);
+
+            machine.addPatternRule("added", added);
         }
     }
 

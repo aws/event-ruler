@@ -44,11 +44,13 @@ final class SubRuleUpdater {
         final List<String> deletedKeys = new ArrayList<>();
         final Map<String, Set<Patterns>> patternSets = new HashMap<>();
         final NameStateLookup lookup = new NameStateLookup();
+        final LeftTransitions leftTransitions = new LeftTransitions(keys.size());
         // Every sub-rule is found before one of them is changed, because a delete from a sub-rule can add
         // sub-rules to the rule name.
         for (final SubRuleContext subRuleId : findSubRulesToDeleteFrom(ruleName, keys, namevals, lookup)) {
-            deleteFromSubRule(ruleName, subRuleId, keys, namevals, patternSets, lookup, deletedKeys);
+            deleteFromSubRule(ruleName, subRuleId, keys, namevals, patternSets, lookup, leftTransitions);
         }
+        deletePatternsThatNoNameStateReferences(leftTransitions, keys, namevals, lookup, deletedKeys);
         return deletedKeys;
     }
 
@@ -109,7 +111,7 @@ final class SubRuleUpdater {
                                    final Map<String, List<Patterns>> namevals,
                                    final Map<String, Set<Patterns>> patternSets,
                                    final NameStateLookup lookup,
-                                   final List<String> deletedKeys) {
+                                   final LeftTransitions leftTransitions) {
         final Map<String, List<Patterns>> patterns = new HashMap<>();
         final Map<String, List<Patterns>> named = new HashMap<>();
         final Map<String, List<Patterns>> notNamed = new HashMap<>();
@@ -171,16 +173,16 @@ final class SubRuleUpdater {
 
         if (firstBlockKeyIndex < 0 || !keepsFirstBlock) {
             // Only a delete that names every pattern of the sub-rule changes sets of sub-rules in place.
-            removeSubRule(subRuleId, keys, getTransitions(subRuleId, keys, patterns, lookup), firstBlockKeyIndex >= 0,
-                    lookup, deletedKeys);
+            removeSubRule(subRuleId, getTransitions(subRuleId, keys, patterns, lookup), firstBlockKeyIndex >= 0,
+                    leftTransitions);
             subRuleContextGenerator.retire(subRuleId);
             return;
         }
         // The new sub-rules are on their transitions. The sub-rule leaves the transitions that its first block does
         // not have, and nothing changes on the transitions that it has.
         final List<Patterns> keptPatterns = notNamed.get(keys.get(firstBlockKeyIndex));
-        removeSubRule(subRuleId, keys, getTransitionsToLeave(subRuleId, keys, firstBlockKeyIndex, named, keptPatterns,
-                patterns, lookup), true, lookup, deletedKeys);
+        removeSubRule(subRuleId, getTransitionsToLeave(subRuleId, keys, firstBlockKeyIndex, named, keptPatterns,
+                patterns, lookup), true, leftTransitions);
         subRuleContextGenerator.setPatterns(subRuleId, firstBlockKeyIndex, keptPatterns);
     }
 
@@ -251,17 +253,14 @@ final class SubRuleUpdater {
         return false;
     }
 
-    // Takes a sub-rule off transitions, those of the later keys first, and deletes each pattern that no NameState it
-    // leads to still references. With isSetReplaced, no set of sub-rules is changed in place.
-    private void removeSubRule(final SubRuleContext subRuleId,
-                               final List<String> keys,
-                               final Set<PatternTransition>[] transitionsForEachKey,
-                               final boolean isSetReplaced,
-                               final NameStateLookup lookup,
-                               final List<String> deletedKeys) {
+    // With isSetReplaced, no set of sub-rules is changed in place.
+    private static void removeSubRule(final SubRuleContext subRuleId,
+                                      final Set<PatternTransition>[] transitionsForEachKey,
+                                      final boolean isSetReplaced,
+                                      final LeftTransitions leftTransitions) {
         final Collection<SubRuleContext> subRuleIds = Collections.singleton(subRuleId);
-        for (int i = keys.size() - 1; i >= 0; i--) {
-            final boolean isTerminal = i + 1 == keys.size();
+        for (int i = transitionsForEachKey.length - 1; i >= 0; i--) {
+            final boolean isTerminal = i + 1 == transitionsForEachKey.length;
             for (final PatternTransition transition : transitionsForEachKey[i]) {
                 if (isSetReplaced) {
                     transition.getNextNameState().deleteSubRulesFromCopyOfSet(subRuleIds, transition.getPattern(),
@@ -269,42 +268,76 @@ final class SubRuleUpdater {
                 } else {
                     transition.getNextNameState().deleteSubRule(subRuleId, transition.getPattern(), isTerminal);
                 }
-                deletePatternThatNoNameStateReferences(transition, keys.get(i), lookup, deletedKeys);
+                leftTransitions.add(transition, i);
             }
         }
     }
 
     // Takes sub-rules off their transitions as removeSubRule does: for each key and transition, the sub-rules that
     // leave it. No set of sub-rules is changed in place.
-    private void removeSubRulesFromCopiesOfSets(
-            final Map<PatternTransition, List<SubRuleContext>>[] subRuleIdsForEachKey, final List<String> keys,
-            final NameStateLookup lookup, final List<String> deletedKeys) {
-        for (int i = keys.size() - 1; i >= 0; i--) {
+    private static void removeSubRulesFromCopiesOfSets(
+            final Map<PatternTransition, List<SubRuleContext>>[] subRuleIdsForEachKey,
+            final LeftTransitions leftTransitions) {
+        for (int i = subRuleIdsForEachKey.length - 1; i >= 0; i--) {
             if (subRuleIdsForEachKey[i] == null) {
                 continue;
             }
-            final boolean isTerminal = i + 1 == keys.size();
+            final boolean isTerminal = i + 1 == subRuleIdsForEachKey.length;
             for (final Map.Entry<PatternTransition, List<SubRuleContext>> entry
                     : subRuleIdsForEachKey[i].entrySet()) {
                 final PatternTransition transition = entry.getKey();
                 transition.getNextNameState().deleteSubRulesFromCopyOfSet(entry.getValue(), transition.getPattern(),
                         isTerminal);
-                deletePatternThatNoNameStateReferences(transition, keys.get(i), lookup, deletedKeys);
+                leftTransitions.add(transition, i);
             }
         }
     }
 
-    private void deletePatternThatNoNameStateReferences(final PatternTransition transition,
-                                                        final String key,
-                                                        final NameStateLookup lookup,
-                                                        final List<String> deletedKeys) {
-        final NameState state = transition.getPreviousNameState();
-        final Patterns pattern = transition.getPattern();
-        if (GenericMachine.noNameStateContainsPattern(lookup.nextNameStates(state, key, pattern), pattern)) {
-            final boolean isTransitionRemoved = GenericMachine.deletePattern(state, key, pattern);
-            if (isTransitionRemoved) {
-                deletedKeys.add(key);
-                state.removeNextNameState(key);
+    // Deletes, from the transitions that sub-rules left in one call, each pattern that no NameState it leads to still
+    // references: the patterns of the later keys first, and those of one key in the order of the call's list.
+    // The order in which a ByteMachine loses its patterns can decide what it holds afterwards. A pattern that the
+    // call's list does not hold comes after those that it holds.
+    // A pattern of the call's list is deleted as the object of that list. An equal pattern that a sub-rule holds
+    // can hold its values in another order, and a ByteMachine deletes the values of a pattern in the order in which
+    // the pattern holds them.
+    private void deletePatternsThatNoNameStateReferences(
+            final LeftTransitions leftTransitions, final List<String> keys,
+            final Map<String, List<Patterns>> patternsOfCall, final NameStateLookup lookup,
+            final List<String> deletedKeys) {
+        for (int i = keys.size() - 1; i >= 0; i--) {
+            if (leftTransitions.hasNone(i)) {
+                continue;
+            }
+            final String key = keys.get(i);
+            for (final Patterns pattern : patternsOfCall.get(key)) {
+                deletePatternsThatNoNameStateReferences(leftTransitions.remove(i, pattern), key, pattern, lookup,
+                        deletedKeys);
+            }
+            for (final List<PatternTransition> transitions : leftTransitions.rest(i)) {
+                deletePatternsThatNoNameStateReferences(transitions, key, null, lookup, deletedKeys);
+            }
+        }
+    }
+
+    // patternOfCall is the pattern of the call's list that the transitions hold, or null for transitions whose
+    // pattern the call's list does not hold.
+    private void deletePatternsThatNoNameStateReferences(final List<PatternTransition> transitions,
+                                                         final String key,
+                                                         final Patterns patternOfCall,
+                                                         final NameStateLookup lookup,
+                                                         final List<String> deletedKeys) {
+        for (final PatternTransition transition : transitions) {
+            final NameState state = transition.getPreviousNameState();
+            final Patterns pattern = patternOfCall != null ? patternOfCall : transition.getPattern();
+            // A pattern that leads from the NameState to several NameStates has a transition for each of them.
+            if (!lookup.isDeleted(state, pattern)
+                    && GenericMachine.noNameStateContainsPattern(lookup.nextNameStates(state, key, pattern), pattern)) {
+                lookup.setDeleted(state, pattern);
+                final boolean isTransitionRemoved = GenericMachine.deletePattern(state, key, pattern);
+                if (isTransitionRemoved) {
+                    deletedKeys.add(key);
+                    state.removeNextNameState(key);
+                }
             }
         }
     }
@@ -582,7 +615,9 @@ final class SubRuleUpdater {
         }
         // One of the others can be the last sub-rule behind a NameState that the sub-rule to add does not lead to,
         // of a pattern that leads to several. A key that only such a NameState used is then no longer used.
-        removeSubRulesFromCopiesOfSets(otherSubRuleIds, keys, lookup, deletedKeys);
+        final LeftTransitions leftTransitions = new LeftTransitions(keys.size());
+        removeSubRulesFromCopiesOfSets(otherSubRuleIds, leftTransitions);
+        deletePatternsThatNoNameStateReferences(leftTransitions, keys, patterns, lookup, deletedKeys);
         for (final SubRuleContext subRuleId : heldSubRuleIds) {
             if (!subRuleId.equals(oldest)) {
                 subRuleContextGenerator.retire(subRuleId);
@@ -674,10 +709,12 @@ final class SubRuleUpdater {
      * addPatternRule call that takes sub-rules off transitions: such a call asks for the same ones several times.
      * A NameState is always asked about with the same key, the one after the keys that lead to it, so the key is
      * not kept.
-     * The answer for a pattern stays when the call deletes the pattern from its matcher. No NameState of the answer
-     * has a sub-rule for the pattern then, so whoever asks again finds no sub-rule there.
+     * The call deletes patterns from their matchers after its last question about a sub-rule. The answer for a
+     * deleted pattern is then that it leads to no NameState.
      */
     private static final class NameStateLookup {
+
+        private static final Set<NameState> DELETED = Collections.unmodifiableSet(new HashSet<>());
 
         private final Map<NameState, Map<Patterns, Set<NameState>>> nextNameStates = new HashMap<>();
         // An address range and a number range with equal bounds are equal patterns, and where they lead can differ.
@@ -688,9 +725,70 @@ final class SubRuleUpdater {
                     .computeIfAbsent(pattern, k -> GenericMachine.nextNameStates(state, key, pattern));
         }
 
-        private Map<NameState, Map<Patterns, Set<NameState>>> answersFor(final Patterns pattern) {
-            return pattern instanceof Range && ((Range) pattern).isCIDR
-                    ? nextNameStatesOfAddressRanges : nextNameStates;
+        void setDeleted(final NameState state, final Patterns pattern) {
+            answersFor(pattern).computeIfAbsent(state, k -> new HashMap<>()).put(pattern, DELETED);
         }
+
+        boolean isDeleted(final NameState state, final Patterns pattern) {
+            final Map<Patterns, Set<NameState>> answers = answersFor(pattern).get(state);
+            return answers != null && answers.get(pattern) == DELETED;
+        }
+
+        private Map<NameState, Map<Patterns, Set<NameState>>> answersFor(final Patterns pattern) {
+            return isAddressRange(pattern) ? nextNameStatesOfAddressRanges : nextNameStates;
+        }
+    }
+
+    /**
+     * The transitions that sub-rules left in one call, for each key by their pattern. An address range and a
+     * number range with equal bounds are equal patterns and are two patterns of a ByteMachine, so the transitions
+     * of address ranges are kept apart.
+     */
+    private static final class LeftTransitions {
+
+        private final Map<Patterns, List<PatternTransition>>[] ofKeys;
+        private final Map<Patterns, List<PatternTransition>>[] ofAddressRangesOfKeys;
+
+        LeftTransitions(final int keyCount) {
+            ofKeys = new Map[keyCount];
+            ofAddressRangesOfKeys = new Map[keyCount];
+        }
+
+        void add(final PatternTransition transition, final int keyIndex) {
+            final Map<Patterns, List<PatternTransition>>[] transitions = transitionsFor(transition.getPattern());
+            if (transitions[keyIndex] == null) {
+                transitions[keyIndex] = new HashMap<>();
+            }
+            transitions[keyIndex].computeIfAbsent(transition.getPattern(), k -> new ArrayList<>(1)).add(transition);
+        }
+
+        boolean hasNone(final int keyIndex) {
+            return ofKeys[keyIndex] == null && ofAddressRangesOfKeys[keyIndex] == null;
+        }
+
+        List<PatternTransition> remove(final int keyIndex, final Patterns pattern) {
+            final Map<Patterns, List<PatternTransition>> transitions = transitionsFor(pattern)[keyIndex];
+            final List<PatternTransition> ofPattern = transitions == null ? null : transitions.remove(pattern);
+            return ofPattern == null ? Collections.emptyList() : ofPattern;
+        }
+
+        List<List<PatternTransition>> rest(final int keyIndex) {
+            final List<List<PatternTransition>> rest = new ArrayList<>();
+            if (ofKeys[keyIndex] != null) {
+                rest.addAll(ofKeys[keyIndex].values());
+            }
+            if (ofAddressRangesOfKeys[keyIndex] != null) {
+                rest.addAll(ofAddressRangesOfKeys[keyIndex].values());
+            }
+            return rest;
+        }
+
+        private Map<Patterns, List<PatternTransition>>[] transitionsFor(final Patterns pattern) {
+            return isAddressRange(pattern) ? ofAddressRangesOfKeys : ofKeys;
+        }
+    }
+
+    private static boolean isAddressRange(final Patterns pattern) {
+        return pattern instanceof Range && ((Range) pattern).isCIDR;
     }
 }
