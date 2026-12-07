@@ -26,6 +26,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static software.amazon.event.ruler.PermutationsGenerator.generateAllPermutations;
 
 public class MachineDeleteCombinationsTest {
 
@@ -1848,6 +1849,24 @@ public class MachineDeleteCombinationsTest {
                 assertEquals(context, Collections.singletonList("u"), rulesFor(machine, matcher, eventOfU));
                 machine.deleteRule("u", u);
                 assertTrue(context, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteOfOnePatternLeavesByteMachineOfFieldEmpty_THEN_DeleteOfRuleReturnsInEachOrderOfItsList() {
+        // The delete of one of the two patterns leaves the ByteMachine of the field empty. The delete of the rule then
+        // has no ByteMachine to take the other one out of.
+        final Patterns[] added = {Patterns.wildcardMatch("1*"), Patterns.exactMatch("10")};
+        for (final Patterns[] deleted : generateAllPermutations(added.clone())) {
+            for (int i = 0; i < FRESH_MACHINES_FOR_HASH_ORDER; i++) {
+                for (final Machine machine : machinesWithBothReuseModes()) {
+                    machine.addPatternRule("r", Collections.singletonMap("c", asList(added)));
+
+                    machine.deletePatternRule("r", Collections.singletonMap("c", asList(deleted)));
+
+                    assertTrue(asList(deleted).toString(), machine.isEmpty());
+                }
             }
         }
     }

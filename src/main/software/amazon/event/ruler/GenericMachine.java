@@ -331,6 +331,10 @@ public class GenericMachine<T> {
             }
         } else {
             ByteMachine byteMachine = parentNameState.getTransitionOn(key);
+            if (byteMachine == null) {
+                // The delete of another pattern of the key left the ByteMachine empty, and the transition is gone.
+                return false;
+            }
             byteMachine.deletePattern(pattern);
             if (byteMachine.isEmpty()) {
                 parentNameState.removeTransition(key);
