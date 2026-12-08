@@ -730,8 +730,6 @@ public class JsonRuleCompilerTest {
 
     private static final String VALID_RULE = "{\"orderId\":[{\"exists\":true}]}";
 
-    // Every trailer here is invalid JSON after the rule object, or a second value; Jackson would reject each
-    // one on the next read, so the compiler has to make that read.
     private static final String[] TRAILING_CONTENT = {
             VALID_RULE + "}",
             VALID_RULE + "]",

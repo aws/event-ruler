@@ -193,10 +193,8 @@ public class ByteMachineMultiByteWildcardTest {
     // --- Scenario 3: higher-fidelity to the prod shape --------------------
 
     /**
-     * Adds many suffix and wildcard rules in alphabetical order, interleaved
-     * the way a DDB-scan load does in production. Ensures the walker is
-     * exercised with a realistic number of sibling paths and
-     * {@code hasSuffix} values. Verifies matching correctness for each rule.
+     * Adds many suffix and wildcard rules. Ensures the walker is
+     * exercised. Verifies matching correctness for each rule.
      */
     @Test
     public void manyRulesWithMultiByteWildcards_additionalReuse_allCompileAndMatch() throws Exception {
@@ -345,10 +343,9 @@ public class ByteMachineMultiByteWildcardTest {
 
     /**
      * Direct probe of the previously-crashing call path via {@code Machine}
-     * compile. We add 50 distinct multi-byte wildcard rules, each followed
-     * by a duplicate, with suffix rules primed -- if any path through
-     * {@code canReuseNextByteState} regresses, this catches it. Verifies
-     * matching correctness for a sample of the compiled rules.
+     * compile. We add 50 multi-byte wildcard rules, each followed by a
+     * duplicate, with suffix rules primed. Verifies matching correctness
+     * for the compiled rules.
      */
     @Test
     public void stress_manyDuplicateMultiByteWildcards_additionalReuse_allCompileAndMatch() throws Exception {

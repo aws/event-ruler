@@ -109,7 +109,6 @@ public class StructuredFinderTest {
                 new int[]{1000, 5000, 10000},
                 StructuredFinderTest::buildElemWithNestedObjArray, 1);
 
-        // Sibling object arrays (cross-product via ACFinder fallback)
         perfRun("siblings",
                 "{\"x\":{\"a\":[{\"exists\":true}]},\"y\":{\"b\":[{\"exists\":true}]}}",
                 new int[]{100, 500, 1000},

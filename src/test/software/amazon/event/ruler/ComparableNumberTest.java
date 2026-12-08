@@ -234,15 +234,6 @@ public class ComparableNumberTest {
         }
     }
 
-    /**
-     * refer to https://www.epochconverter.com/ for eligible timestamp
-     * data1:
-     * Epoch timestamp: 1628958408
-     * Date and time (GMT): Saturday, August 14, 2021 4:26:48 PM
-     * data2:
-     * Epoch timestamp: 1629044808
-     * Date and time (GMT): Sunday, August 15, 2021 4:26:48 PM
-     */
     @Test
     public void epocTimestampRangeTest() throws Exception {
         final Map<String, String> rules  = new HashMap<String, String>() {{

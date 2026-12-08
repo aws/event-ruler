@@ -1498,7 +1498,6 @@ public class MachineTest {
                 // this thread only return when match out 100 rules 100 times.
                 while (i < 100) {
                     List<String> actual = machine.rulesForEvent(event);
-                    // the number of matched rules will keep growing from 0 till to 100
                     n = actual.size();
                     if (n == 0) {
                         i++;
@@ -2488,7 +2487,6 @@ public class MachineTest {
 
     @Test
     public void testSharedNameStateForMultipleAnythingButPatterns() throws Exception {
-        // Every event will match this rule because any bar that is "a" cannot also be "b".
         String rule1 = "{\"bar\": [{\"anything-but\": \"a\"}, {\"anything-but\": \"b\"}]}";
 
         Machine machine = new Machine();
@@ -2723,7 +2721,7 @@ public class MachineTest {
         machine.addRule("r1", rule1a);
         assertEquals(79, machine.approximateObjectCount(10000));
 
-        // Adding rule with terminal key having subset of values will be treated as same rule and thus increase size
+        // Adding rule with terminal key having subset of values will be treated as same rule
         machine.addRule("r1", rule1b);
         assertEquals(79, machine.approximateObjectCount(10000));
     }

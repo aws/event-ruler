@@ -128,14 +128,13 @@ public class StableBenchmarks {
     private static final int DEFAULT_MEASURE_PASSES = 5;
 
     // Label column width chosen to fit the longest rule type name
-    // ("ANYTHING_BUT_IGNORE_CASE") plus a small margin, so the MEAN columns
+    // ("ANYTHING_BUT_IGNORE_CASE"), so the MEAN columns
     // in the output align cleanly.
     private static final int LABEL_COL_WIDTH = 24;
 
     // Expected match counts per rule bank. Duplicated from Benchmarks.java
-    // because the originals are package-private instance fields, not static.
-    // If these drift, CL2Benchmark will also fail — they're tied to the
-    // citylots2 dataset.
+    // because the originals are private instance fields, not static.
+    // They're tied to the citylots2 dataset.
     private static final int[] EXACT_MATCHES = { 1, 101, 35, 655, 1 };
     private static final int[] WILDCARD_MATCHES = { 490, 713, 43, 2540, 1 };
     private static final int[] PREFIX_MATCHES = { 24, 442, 38, 2387, 328 };

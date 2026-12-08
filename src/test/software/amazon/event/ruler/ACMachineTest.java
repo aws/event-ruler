@@ -1070,7 +1070,6 @@ public class ACMachineTest {
                 while (i < 100) {
                     try {
                         List<String> actual = machine.rulesForJSONEvent(eString);
-                        // the number of matched rules will keep growing from 0 till to 100
                         n = actual.size();
                         if (n == 0) {
                             i++;
@@ -2570,7 +2569,6 @@ public class ACMachineTest {
 
     @Test
     public void testSharedNameStateForMultipleAnythingButPatterns() throws Exception {
-        // Every event will match this rule because any bar that is "a" cannot also be "b".
         String rule1 = "{\"bar\": [{\"anything-but\": \"a\"}, {\"anything-but\": \"b\"}]}";
 
         Machine machine = createMachine();

@@ -17,12 +17,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static software.amazon.event.ruler.PermutationsGenerator.generateAllPermutations;
 
-/**
- * For each test, for illustrative purposes, I will provide one input string that results in the maximum number of
- * matching wildcard rule prefixes. Note there may be other input strings that achieve the same number of matching
- * wildcard rule prefixes. However, there are no input strings that result in a higher number of wildcard rule prefixes
- * (try to find one if you'd like).
- */
 public class MachineComplexityEvaluatorTest {
 
     private static final int MAX_COMPLEXITY = 100;
@@ -81,7 +75,7 @@ public class MachineComplexityEvaluatorTest {
     public void testEvaluateOneWildcardLeadingCharTwoTrailingCharactersEqual() {
         ByteMachine machine = new ByteMachine();
         machine.addPattern(Patterns.wildcardMatch("*aa"));
-        // "ab" is matched by 3 wildcard prefixes: "*", "*a", "*aa"
+        // "aa" is matched by 3 wildcard prefixes: "*", "*a", "*aa"
         assertEquals(3, machine.evaluateComplexity(evaluator));
     }
 

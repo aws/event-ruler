@@ -23,14 +23,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 /**
- * Runs benchmarks to measure various aspects of Ruler performance with the help of JUnit. Normally, most of
- *  the tests here are marked @Ignore because they are not required as part of normal unit testing.  However, after
- *  any nontrivial change to Ruler code, the tests should be re-run and the results checked against the performance
- *  numbers given in README.md to ensure there hasn't been a performance regression.
+ * Runs benchmarks to measure various aspects of Ruler performance with the help of JUnit.
  *
  * Several of the benchmarks operate on a large file containing 213068 JSON records averaging about 900 bytes in size.
- *  There are two slightly varying versions, citylots.json.gz and citylots2.json.gz.  Between the two of them they
- *  total ~400Mbytes, which makes Ruler a little slow to check out from git.
+ *  There are two slightly varying versions, citylots.json.gz and citylots2.json.gz.
  */
 public class Benchmarks {
 
@@ -471,8 +467,7 @@ public class Benchmarks {
     };
     private final int[] ANYTHING_BUT_WILDCARD_MATCHES = { 212578, 212355, 213025, 210528, 213067 };
 
-    // This needs to be run with -Xms2g -Xmx2g (Dunno about the 2g but the same Xms and Xmx, and big enough
-    //  to hold several copies of the 200M in citylots2
+    // This needs to be run with -Xms2g -Xmx2g (Dunno about the 2g but the same Xms and Xmx)
     private final static int NUMBER_OF_RULES = 400000;
     private final static int NUMBER_OF_FIELD_NAMES = 10;
 
