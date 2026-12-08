@@ -2623,91 +2623,41 @@ public class ACMachineTest {
     @Test
     public void testCIDRRuleWithMatchingAnythingButRule() throws Exception {
         String rule1 = "{\"ip\": [{\"anything-but\": \"10.0.1.200\"}]}";
-        String rule2 = "{\"ip\": [\"10.0.1.200\"]}";
 
         Machine machine = createMachine();
-        machine.addRule("rule1", rule1);
-        machine.addRule("rule2", rule2);
-
-        String event = "{" +
-                "\"ip\": \"10.0.1.200\"" +
-        "}";
-
-        List<String> matches = machine.rulesForJSONEvent(event);
-        assertEquals(1, matches.size());
-        assertTrue(matches.contains("rule2"));
+        MachineTestSupport.assertOnlyExactIpRuleMatches(machine, rule1, Machine::rulesForJSONEvent);
     }
 
     @Test
     public void testCIDRRuleWithMatchingAnythingButPrefixRule() throws Exception {
         String rule1 = "{\"ip\": [{\"anything-but\": {\"prefix\": \"10.0.\"}}]}";
-        String rule2 = "{\"ip\": [\"10.0.1.200\"]}";
 
         Machine machine = createMachine();
-        machine.addRule("rule1", rule1);
-        machine.addRule("rule2", rule2);
-
-        String event = "{" +
-                "\"ip\": \"10.0.1.200\"" +
-        "}";
-
-        List<String> matches = machine.rulesForJSONEvent(event);
-        assertEquals(1, matches.size());
-        assertTrue(matches.contains("rule2"));
+        MachineTestSupport.assertOnlyExactIpRuleMatches(machine, rule1, Machine::rulesForJSONEvent);
     }
 
     @Test
     public void testCIDRRuleWithMatchingAnythingButSuffixRule() throws Exception {
         String rule1 = "{\"ip\": [{\"anything-but\": {\"suffix\": \"1.200\"}}]}";
-        String rule2 = "{\"ip\": [\"10.0.1.200\"]}";
 
         Machine machine = createMachine();
-        machine.addRule("rule1", rule1);
-        machine.addRule("rule2", rule2);
-
-        String event = "{" +
-                "\"ip\": \"10.0.1.200\"" +
-        "}";
-
-        List<String> matches = machine.rulesForJSONEvent(event);
-        assertEquals(1, matches.size());
-        assertTrue(matches.contains("rule2"));
+        MachineTestSupport.assertOnlyExactIpRuleMatches(machine, rule1, Machine::rulesForJSONEvent);
     }
 
     @Test
     public void testCIDRRuleWithMatchingAnythingButEqualsIgnoreCaseRule() throws Exception {
         String rule1 = "{\"ip\": [{\"anything-but\": {\"equals-ignore-case\": \"10.0.1.200\"}}]}";
-        String rule2 = "{\"ip\": [\"10.0.1.200\"]}";
 
         Machine machine = createMachine();
-        machine.addRule("rule1", rule1);
-        machine.addRule("rule2", rule2);
-
-        String event = "{" +
-                "\"ip\": \"10.0.1.200\"" +
-        "}";
-
-        List<String> matches = machine.rulesForJSONEvent(event);
-        assertEquals(1, matches.size());
-        assertTrue(matches.contains("rule2"));
+        MachineTestSupport.assertOnlyExactIpRuleMatches(machine, rule1, Machine::rulesForJSONEvent);
     }
 
     @Test
     public void testCIDRRuleWithNumericRule() throws Exception {
         String rule1 = "{\"ip\": [{\"numeric\": [\">\", 0, \"<=\", 5]}]}";
-        String rule2 = "{\"ip\": [\"10.0.1.200\"]}";
 
         Machine machine = createMachine();
-        machine.addRule("rule1", rule1);
-        machine.addRule("rule2", rule2);
-
-        String event = "{" +
-                "\"ip\": \"10.0.1.200\"" +
-        "}";
-
-        List<String> matches = machine.rulesForJSONEvent(event);
-        assertEquals(1, matches.size());
-        assertTrue(matches.contains("rule2"));
+        MachineTestSupport.assertOnlyExactIpRuleMatches(machine, rule1, Machine::rulesForJSONEvent);
     }
 
     @Test
