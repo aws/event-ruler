@@ -739,15 +739,9 @@ class ByteMachine {
     private NameState addAnythingButValuesSetPattern(AnythingButValuesSet pattern, NameState nameState) {
 
         NameState nameStateToBeReturned = nameState;
-        NameState nameStateChecker = null;
         for(String value : pattern.getValues()) {
+            // The values of one list can lead to more than one NameState.
             nameStateToBeReturned = addMatchValue(pattern, value, nameStateToBeReturned);
-            if (nameStateChecker == null) {
-                nameStateChecker = nameStateToBeReturned;
-            }
-            // all the values in the list must point to the same NameState because they are sharing the same pattern
-            // object.
-            assert nameStateChecker == null || nameStateChecker == nameStateToBeReturned : " nameStateChecker == nameStateToBeReturned";
         }
 
         return nameStateToBeReturned;

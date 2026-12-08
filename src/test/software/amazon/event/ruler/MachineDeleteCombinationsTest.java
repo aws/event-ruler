@@ -2451,4 +2451,103 @@ public class MachineDeleteCombinationsTest {
             throws Exception {
         return "deprecated".equals(matcher) ? machine.rulesForEvent(event) : machine.rulesForJSONEvent(event);
     }
+
+    @Test
+    public void WHEN_AnythingButListThatFieldHoldsIsAddedWithAnotherNameState_THEN_AddReturns()
+            throws Exception {
+        // With NameState reuse the deleted rule has the only pattern of the NameMatcher of field b, and the machine
+        // then forgets the next NameState of the field. The kept rule's anything-but list stays in the field's
+        // ByteMachine, and the added rule brings that list again with another NameState.
+        final String oneBranch = "{\"a\": [null], \"b\": [{\"anything-but\": {\"wildcard\": \"*\"}}, {\"exists\": false}],"
+                + " \"c\": [{\"wildcard\": \"a*\"}]}";
+        final String twoBranches = "{\"$or\": [{\"a\": [null], \"b\": [{\"anything-but\": {\"wildcard\": \"*\"}}],"
+                + " \"c\": [{\"wildcard\": \"a*\"}]}, " + oneBranch + "]}";
+        final String kept = "{\"a\": [{\"wildcard\": \"*b\"}], \"b\": [{\"anything-but\": {\"wildcard\": [\"*\", \"*b\"]}}]}";
+        final String added = "{\"a\": [{\"anything-but\": {\"wildcard\": [\"*b\"]}}],"
+                + " \"b\": [{\"anything-but\": {\"wildcard\": [\"*\", \"*b\"]}}]}";
+        // A rule between the delete and the add, which gives field b a next NameState again.
+        final String between = "{\"a\": [null], \"b\": [\"other\"]}";
+        for (final String deleted : asList(oneBranch, twoBranches)) {
+            for (final boolean hasRuleBetween : asList(false, true)) {
+                for (final boolean isStructuredMatching : asList(true, false)) {
+                    final String context = deleted + ", " + hasRuleBetween;
+                    final Machine machine = Machine.builder().withAdditionalNameStateReuse(true)
+                            .withStructuredMatching(isStructuredMatching).build();
+                    machine.addRule("deleted", deleted);
+                    machine.addRule("kept", kept);
+                    machine.deleteRule("deleted", deleted);
+                    if (hasRuleBetween) {
+                        machine.addRule("between", between);
+                    }
+
+                    machine.addRule("added", added);
+
+                    assertEquals(context, Collections.emptySet(), matches(machine, "{\"a\": null, \"c\": \"abc\"}"));
+                    assertEquals(context, hasRuleBetween ? Collections.singleton("between") : Collections.emptySet(),
+                            matches(machine, "{\"a\": null, \"b\": \"other\"}"));
+                    machine.deleteRule("kept", kept);
+                    machine.deleteRule("added", added);
+                    if (hasRuleBetween) {
+                        machine.deleteRule("between", between);
+                    }
+                    assertTrue(context, machine.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AnythingButListIsAddedAgainToByteMachineThatHoldsIt_THEN_AddReturns() throws Exception {
+        // The third rule brings the list to a ByteMachine that holds it for the first one.
+        final String list = "{\"anything-but\": {\"wildcard\": [\"*\", \"*b\"]}}";
+        final String star = "{\"anything-but\": {\"wildcard\": \"*\"}}";
+        final List<String> rules = asList(
+                "{\"a\": [\"ab\"], \"b\": [{\"exists\": true}, " + list + ", {\"equals-ignore-case\": \"AB\"}]}",
+                "{\"a\": [51, {\"numeric\": [\"<\", 10]}], \"b\": [{\"prefix\": \"a\"}, " + star + "]}",
+                "{\"a\": [{\"prefix\": \"a\"}, \"ab\", null], \"b\": [" + list
+                        + ", {\"anything-but\": [\"a\", \"held\"]}, {\"prefix\": \"a\"}]}");
+        for (final Machine machine : machinesWithBothReuseModes()) {
+            for (int i = 0; i < rules.size(); i++) {
+                machine.addRule("r" + i, rules.get(i));
+            }
+
+            for (int i = 0; i < rules.size(); i++) {
+                machine.deleteRule("r" + i, rules.get(i));
+            }
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_AnythingButWildcardListIsAddedUnderTwoRuleNames_THEN_MatchesAndComplexityAreThoseOfTwoRules()
+            throws Exception {
+        // The second add brings a list that the ByteMachine of the field holds.
+        final String[] lists = {"[\"*\", \"*b\"]", "[\"a*\", \"*b\", \"*c*\"]"};
+        final int[] complexityOfOneRule = {2, 4};
+        final int[] complexityOfTwoRules = {3, 6};
+        final boolean[] matchesDigits = {false, true};
+        final MachineComplexityEvaluator evaluator = new MachineComplexityEvaluator(1000);
+        final Set<String> both = new HashSet<>(asList("r1", "r2"));
+        for (int i = 0; i < lists.length; i++) {
+            final String rule = "{\"b\": [{\"anything-but\": {\"wildcard\": " + lists[i] + "}}]}";
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r1", rule);
+                assertEquals(rule, complexityOfOneRule[i], machine.evaluateComplexity(evaluator));
+
+                machine.addRule("r2", rule);
+
+                assertEquals(rule, complexityOfTwoRules[i], machine.evaluateComplexity(evaluator));
+                assertEquals(rule, matchesDigits[i] ? both : Collections.emptySet(),
+                        matches(machine, "{\"b\": \"12\"}"));
+                assertEquals(rule, Collections.emptySet(), matches(machine, "{\"b\": \"xb\"}"));
+                assertEquals(rule, Collections.emptySet(), matches(machine, "{\"b\": \"ab\"}"));
+                machine.deleteRule("r1", rule);
+                assertEquals(rule, matchesDigits[i] ? only("r2") : Collections.emptySet(),
+                        matches(machine, "{\"b\": \"12\"}"));
+                assertEquals(rule, Collections.emptySet(), matches(machine, "{\"b\": \"xb\"}"));
+                machine.deleteRule("r2", rule);
+                assertTrue(rule, machine.isEmpty());
+            }
+        }
+    }
 }
