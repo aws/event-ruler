@@ -651,9 +651,6 @@ class ByteMachine {
      * Adds to transitionTo Set the next NameState of every shortcut transition in a provided transition whose match
      * has a given match type and value. Used to short-circuit traversal.
      *
-     * Note: The adjustment mode can ensure the shortcut transition (if exists) is always at the tail of path. Refer to
-     * addEndOfMatch() function for details.
-     *
      * @param transition Transition to evaluate.
      * @param value Value desired in match's pattern.
      * @param expectedMatchType Match type expected in match's pattern.
@@ -1446,7 +1443,7 @@ class ByteMachine {
     private ByteTransition extendShortcutTransition(final ByteState state, final ByteTransition trans,
                                                     final InputCharacter character, final int currentIndex) {
         if (!trans.isShortcutTrans()) {
-            assert !trans.getShortcuts().iterator().hasNext()
+            assert !trans.getShortcuts().iterator().hasNext() || hasDeterminateNextByteState(trans)
                     : "addEndOfMatch must expand a shortcut on this byte before this step";
             return trans;
         }
@@ -1532,7 +1529,7 @@ class ByteMachine {
     // We can reach to this function when we have checked the existing characters array from left to right and found we
     // need add the match in the tail character or we find we can shortcut to tail directly without creating new byte
     // transition in the middle. If we met the shortcut transition, we need compare the input value to adjust it
-    // accordingly. Please refer to detail comments in ShortcutTransition.java.
+    // accordingly, or leave it on its byte. Please refer to detail comments in ShortcutTransition.java.
     private NameState addEndOfMatch(ByteState state,
                                     ByteState prevState,
                                     final InputCharacter[] characters,
@@ -1551,7 +1548,11 @@ class ByteMachine {
         ByteTransition trans = getTransition(state, characters[charIndex]);
 
         final ShortcutTransition shortcut = findShortcut(trans);
-        if (shortcut != null) {
+        // A range pattern goes through a byte without expanding the shortcut on it, so a byte can hold a next state
+        // with a determinate prefix beside a shortcut. Expanding the shortcut there would give the byte a second
+        // such next state, and a range that is added again could follow the other one. So such a shortcut stays as
+        // it is.
+        if (shortcut != null && !hasDeterminateNextByteState(trans)) {
             ByteMatch match = shortcut.getMatch();
             // In add/delete rule path, match must not be null and must not have other match
             assert match != null && SHORTCUT_MATCH_TYPES.contains(match.getPattern().type());
@@ -2026,6 +2027,16 @@ class ByteMachine {
         final ShortcutTransition shortcut = shortcuts.next();
         assert !shortcuts.hasNext() : "A byte must not have more than one shortcut transition";
         return shortcut;
+    }
+
+    private static boolean hasDeterminateNextByteState(final ByteTransition transition) {
+        for (final SingleByteTransition single : transition.expand()) {
+            final ByteState nextState = single.getNextByteState();
+            if (nextState != null && !nextState.hasIndeterminatePrefix()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ByteState newNextByteState(final ByteState state, final InputCharacter character) {

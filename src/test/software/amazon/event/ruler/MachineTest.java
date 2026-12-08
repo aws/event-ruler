@@ -3932,4 +3932,149 @@ public class MachineTest {
             this.json = "{\"a\": [" + pattern + "]}";
         }
     }
+
+    @Test
+    public void WHEN_ValueEndsOnByteThatHoldsShortcutBesideStateOfRange_THEN_BlockAddedTwiceIsDeletedOnce()
+            throws Exception {
+        // The digit 5 of the start state holds a match of the numeric range. The block's path goes on from that
+        // digit, and the value 5 ends on it.
+        String address = "{\"x\": \"85.1.2.3\"}";
+        String block = "{\"x\": [{\"cidr\": \"80.0.0.0/4\"}]}";
+        for (int i = 0; i < 200; i++) {
+            Machine machine = new Machine();
+            machine.addRule("number", "{\"x\": [51234567890123456789]}");
+            machine.addRule("range", "{\"x\": [{\"numeric\": [\"<\", 10]}]}");
+            machine.addRule("block1", block);
+
+            machine.addRule("five", "{\"x\": [5]}");
+            assertEquals(Arrays.asList("five", "range"), sorted(machine.rulesForJSONEvent("{\"x\": 5}")));
+
+            machine.addRule("block2", block);
+            assertEquals(Arrays.asList("block1", "block2"), sorted(machine.rulesForJSONEvent(address)));
+
+            machine.deleteRule("block2", block);
+            assertEquals(Collections.singletonList("block1"), sorted(machine.rulesForJSONEvent(address)));
+
+            machine.deleteRule("block1", block);
+            assertEquals(Collections.emptyList(), sorted(machine.rulesForJSONEvent(address)));
+            assertEquals(Arrays.asList("five", "range"), sorted(machine.rulesForJSONEvent("{\"x\": 5}")));
+
+            machine.deleteRule("five", "{\"x\": [5]}");
+            machine.deleteRule("range", "{\"x\": [{\"numeric\": [\"<\", 10]}]}");
+            machine.deleteRule("number", "{\"x\": [51234567890123456789]}");
+            assertTrue(machine.isEmpty());
+        }
+    }
+
+    @Test
+    public void WHEN_WildcardGoesOnFromByteThatHoldsShortcutBesideStateOfRange_THEN_BlockAddedTwiceIsDeletedOnce()
+            throws Exception {
+        // As above, with a wildcard without quotes that goes on from the digit 5 in place of the value that ends on
+        // it. The test reads the rules of the block alone.
+        String address = "{\"x\": \"85.1.2.3\"}";
+        String block = "{\"x\": [{\"cidr\": \"80.0.0.0/4\"}]}";
+        for (int i = 0; i < 200; i++) {
+            Machine machine = new Machine();
+            machine.addRule("number", "{\"x\": [51234567890123456789]}");
+            machine.addRule("range", "{\"x\": [{\"numeric\": [\"<\", 10]}]}");
+            machine.addRule("block1", block);
+
+            machine.addPatternRule("wildcard", Collections.singletonMap("x",
+                    Collections.singletonList(Patterns.wildcardMatch("5*"))));
+
+            assertBlockAddedTwiceIsDeletedOnce(machine, block, address);
+        }
+    }
+
+    @Test
+    public void WHEN_ValueEndsOnByteBelowStartStateThatHoldsShortcutBesideStateOfRange_THEN_BlockAddedTwiceIsDeletedOnce()
+            throws Exception {
+        // As the first of these tests, one byte further down: the wide block puts a match on the digit 1 behind the
+        // digit 5, the narrow block's path goes on from it, and the value 51 ends on it.
+        String address = "{\"x\": \"81.1.2.3\"}";
+        String wide = "{\"x\": [{\"cidr\": \"80.0.0.0/4\"}]}";
+        String block = "{\"x\": [{\"cidr\": \"81.0.0.0/8\"}]}";
+        for (int i = 0; i < 200; i++) {
+            Machine machine = new Machine();
+            machine.addRule("number", "{\"x\": [51234567890123456789]}");
+            machine.addRule("fiftyTwo", "{\"x\": [52]}");
+            machine.addRule("wide", wide);
+            machine.addRule("block1", block);
+
+            machine.addRule("fiftyOne", "{\"x\": [51]}");
+
+            assertBlockAddedTwiceIsDeletedOnce(machine, block, address);
+        }
+    }
+
+    @Test
+    public void WHEN_ValueEndsOnByteTwoBelowStartStateThatHoldsShortcutBesideStateOfRange_THEN_BlockAddedTwiceIsDeletedOnce()
+            throws Exception {
+        // As the test above, one byte further down: the wide block puts a match on the digit 2 behind the digits 5
+        // and 1, the narrow block's path goes on from it, and the value 512 ends on it.
+        String address = "{\"x\": \"81.33.2.3\"}";
+        String wide = "{\"x\": [{\"cidr\": \"81.0.0.0/8\"}]}";
+        String block = "{\"x\": [{\"cidr\": \"81.32.0.0/12\"}]}";
+        for (int i = 0; i < 200; i++) {
+            Machine machine = new Machine();
+            machine.addRule("number", "{\"x\": [51234567890123456789]}");
+            machine.addRule("fiftyTwo", "{\"x\": [52]}");
+            machine.addRule("fiveHundredThirteen", "{\"x\": [513]}");
+            machine.addRule("wide", wide);
+            machine.addRule("block1", block);
+
+            machine.addRule("fiveHundredTwelve", "{\"x\": [512]}");
+
+            assertBlockAddedTwiceIsDeletedOnce(machine, block, address);
+        }
+    }
+
+    @Test
+    public void WHEN_ValueEndsOnByteThatHoldsShortcutBesideStateAfterRangeIsDeleted_THEN_BlockAddedTwiceIsDeletedOnce()
+            throws Exception {
+        // The range is deleted before the value 5 is added, so the digit 5 of the start state holds no match of
+        // the range beside the shortcut and the next state of the block's path.
+        String address = "{\"x\": \"85.1.2.3\"}";
+        String block = "{\"x\": [{\"cidr\": \"80.0.0.0/4\"}]}";
+        String range = "{\"x\": [{\"numeric\": [\"<\", 10]}]}";
+        for (int i = 0; i < 200; i++) {
+            Machine machine = new Machine();
+            machine.addRule("number", "{\"x\": [51234567890123456789]}");
+            machine.addRule("range", range);
+            machine.addRule("block1", block);
+            machine.deleteRule("range", range);
+
+            machine.addRule("five", "{\"x\": [5]}");
+
+            assertBlockAddedTwiceIsDeletedOnce(machine, block, address);
+        }
+    }
+
+    private static void assertBlockAddedTwiceIsDeletedOnce(Machine machine, String block, String address)
+            throws Exception {
+        machine.addRule("block2", block);
+        assertEquals(Arrays.asList("block1", "block2"), blockRules(machine.rulesForJSONEvent(address)));
+
+        machine.deleteRule("block2", block);
+        assertEquals(Collections.singletonList("block1"), blockRules(machine.rulesForJSONEvent(address)));
+
+        machine.deleteRule("block1", block);
+        assertEquals(Collections.emptyList(), blockRules(machine.rulesForJSONEvent(address)));
+    }
+
+    private static List<String> blockRules(List<String> rules) {
+        List<String> blockRules = new ArrayList<>();
+        for (String rule : sorted(rules)) {
+            if (rule.startsWith("block")) {
+                blockRules.add(rule);
+            }
+        }
+        return blockRules;
+    }
+
+    private static List<String> sorted(List<String> rules) {
+        List<String> copy = new ArrayList<>(rules);
+        Collections.sort(copy);
+        return copy;
+    }
 }
