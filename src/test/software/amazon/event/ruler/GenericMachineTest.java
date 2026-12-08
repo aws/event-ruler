@@ -179,20 +179,17 @@ public class GenericMachineTest {
         assertTrue(r1.contains("rule2"));
         assertEquals(r1, r1AC);
 
-        // event2 shouldn't match any rules
         List<String> r2 = m.rulesForEvent(event2);
         List<String> r2AC = m.rulesForJSONEvent(event2);
         assertEquals(0, r2.size());
         assertEquals(r2, r2AC);
 
-        // event3 shouldn't match any rules with AC on
         List<String> r3 = m.rulesForEvent(event3);
         List<String> r3AC = m.rulesForJSONEvent(event3);
         assertEquals(1, r3.size());
         assertTrue(r3.contains("rule3"));
         assertEquals(0, r3AC.size());
 
-        // event4 should match rule3
         List<String> r4 = m.rulesForEvent(event4);
         List<String> r4AC = m.rulesForJSONEvent(event4);
         assertEquals(1, r4.size());

@@ -533,7 +533,6 @@ public class JsonRuleCompilerTest {
         }
         assertFalse(machine.isEmpty());
 
-        // after delete the rule, verify the machine become empty again.
         i = 0;
         for (final JsonNode rule : rules) {
             machine.deleteRule("rule-" + i, rule.toString());
@@ -544,7 +543,6 @@ public class JsonRuleCompilerTest {
 
     @Test
     public void testWrongOrRelationshipRules() throws Exception {
-        // enable the "$or" feature
         final Machine machine = new Machine();
         final JsonNode rules = GenericMachineTest.readAsTree("wrongOrRelationshipRules.json");
         assertTrue(rules.isArray());
@@ -558,16 +556,13 @@ public class JsonRuleCompilerTest {
                 i++;
             }
         }
-        // verify each rule had thrown JsonParseException.
         assertEquals(rules.size(), i);
     }
 
     @Test
     public void testOrFieldCanKeepWorkingInLegacyRuleCompiler() throws Exception {
-        // Not enable any feature when construct the Machine.
         final Machine machine = new Machine();
 
-        // there are 3 rules in the file, all of them are wrong to use $or tag
         final JsonNode rules = GenericMachineTest.readAsTree("normalRulesWithOrWording.json");
         assertTrue(rules.isArray());
         assertTrue(machine.isEmpty());
@@ -581,7 +576,6 @@ public class JsonRuleCompilerTest {
 
         int i = 0;
 
-        // verify the legacy rules with using "$or" as normal field can work correctly with legacy RuleCompiler
         for (final JsonNode rule : rules) {
             machine.addRule("Rule-" + i, rule.toString());
             Map<String, List<Patterns>> r = RuleCompiler.compile(rule.toString());
@@ -589,11 +583,9 @@ public class JsonRuleCompilerTest {
             i++;
         }
 
-        // verify each rule had thrown JsonParseException.
         assertEquals(rules.size(), i);
         assertFalse(machine.isEmpty());
 
-        // verify the legacy rules with using "$or" as normal field can not work with the new JsonRuleCompiler
         i = 0;
         for (final JsonNode rule : rules) {
             try {
@@ -603,9 +595,7 @@ public class JsonRuleCompilerTest {
                 i++;
             }
         }
-        // verify each rule had thrown JsonParseException.
         assertEquals(rules.size(), i);
-        // after delete the rule, verify the machine become empty again.
         assertTrue(machine.isEmpty());
     }
 
@@ -636,7 +626,6 @@ public class JsonRuleCompilerTest {
 
     @Test
     public void testWithRuleOverride() throws Exception {
-        // Simple rule with the same name path twice
         String jsonSimpleRule = "{\n" +
                       "  \"name\": [\"a\", \"b\"],\n" +
                       "  \"$or\": [\n" +
@@ -659,7 +648,6 @@ public class JsonRuleCompilerTest {
                                  "}";
         List<String> rulesUnexpected = machine.rulesForJSONEvent(expectedEventByOverriding);
         assertEquals(1, rulesUnexpected.size());
-        // Without overriding should throw an error.
         assertEquals("Path `name` cannot be allowed multiple times\n" +
                 " at [Source: (String)\"{\n" +
                 "  \"name\": [\"a\", \"b\"],\n" +
@@ -708,7 +696,6 @@ public class JsonRuleCompilerTest {
                                  "}";
         assertNull("", JsonRuleCompiler.check(jsonComplexRule));
         assertNull("", JsonRuleCompiler.check(jsonComplexRule, false));
-        // Same example as before, but the or is placed inside the detail
         String jsonComplexRule2 = "{\n" +
                                   "  \"source\": [\"aws.sns\"],\n" +
                                   "  \"detail\": {\n" +

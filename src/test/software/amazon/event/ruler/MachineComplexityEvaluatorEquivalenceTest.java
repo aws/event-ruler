@@ -134,15 +134,11 @@ public class MachineComplexityEvaluatorEquivalenceTest {
                 // Exact-match lists ahead of a wildcard-bearing key: the reported pathological shape.
                 "{\"aaa\": [\"a1\", \"a2\", \"a3\"], \"bbb\": [\"b1\", \"b2\", \"b3\"]," +
                         " \"zzz\": [{\"wildcard\": \"*z*\"}]}",
-                // Wildcard-bearing key first, exact-match lists after it.
                 "{\"aaa\": [{\"wildcard\": \"*a*\"}], \"mmm\": [\"m1\", \"m2\", \"m3\"]," +
                         " \"zzz\": [\"z1\", \"z2\", \"z3\"]}",
-                // Wildcard-bearing key between exact-match lists.
                 "{\"aaa\": [\"a1\", \"a2\"], \"mmm\": [{\"wildcard\": \"*m*\"}], \"zzz\": [\"z1\", \"z2\"]}",
-                // Every key carries a wildcard.
                 "{\"aaa\": [{\"wildcard\": \"*a\"}], \"bbb\": [{\"wildcard\": \"b*b\"}]," +
                         " \"ccc\": [{\"wildcard\": \"*c*\"}]}",
-                // Two wildcard-bearing keys separated by exact-match lists.
                 "{\"aaa\": [\"a1\", \"a2\"], \"bbb\": [{\"wildcard\": \"*b\"}], \"ccc\": [\"c1\", \"c2\"]," +
                         " \"ddd\": [{\"anything-but\": {\"wildcard\": \"*d*\"}}]}",
                 // Small-scale production shape: lists then an anything-but-wildcard set of leading-star patterns.
@@ -150,7 +146,6 @@ public class MachineComplexityEvaluatorEquivalenceTest {
                         " \"ccc\": [\"s1\", \"s2\", \"s3\", \"s4\"]," +
                         " \"zzz\": [{\"anything-but\": {\"wildcard\":" +
                         " [\"*kiwi*\", \"*BASE_QuxB*\", \"*Delta*\", \"*a/example-lake-abc98765432*\"]}}]}",
-                // Deep chain of exact-match lists.
                 "{\"aaa\": [\"a1\", \"a2\"], \"bbb\": [\"b1\", \"b2\"], \"ccc\": [\"c1\", \"c2\"]," +
                         " \"ddd\": [\"d1\", \"d2\"], \"eee\": [\"e1\", \"e2\"]," +
                         " \"zzz\": [{\"wildcard\": \"*z\"}]}");
@@ -187,15 +182,12 @@ public class MachineComplexityEvaluatorEquivalenceTest {
     @Test
     public void testMultipleRulesPerMachineEvaluateEquivalently() throws Exception {
         List<List<String>> ruleSets = new ArrayList<>();
-        // Shared first-key chain diverging afterwards, wildcards on the diverging keys.
         ruleSets.add(Arrays.asList(
                 "{\"aaa\": [\"a1\", \"a2\"], \"zzz\": [{\"wildcard\": \"*x*\"}]}",
                 "{\"aaa\": [\"a1\", \"a3\"], \"zzz\": [{\"wildcard\": \"*y\"}]}"));
-        // Rules of different key sets sharing one key.
         ruleSets.add(Arrays.asList(
                 "{\"aaa\": [\"a1\"], \"bbb\": [\"b1\"]}",
                 "{\"aaa\": [\"a1\"], \"ccc\": [{\"wildcard\": \"*c\"}]}"));
-        // Wildcard-heavy rules on disjoint keys.
         ruleSets.add(Arrays.asList(
                 "{\"aaa\": [{\"wildcard\": \"a*aaa\"}]}",
                 "{\"bbb\": [{\"wildcard\": \"aa*aa\"}]}",
@@ -251,7 +243,6 @@ public class MachineComplexityEvaluatorEquivalenceTest {
         List<String> members = new ArrayList<>();
         int keyIndex = 0;
 
-        // A quarter of multi-key rules put their first two keys into single-key $or branches.
         if (keyCount >= 2 && random.nextInt(4) == 0) {
             String firstBranch = "{\"" + keys.get(0) + "\": "
                     + patternSetValues.get(random.nextInt(patternSetValues.size())) + "}";
@@ -263,7 +254,6 @@ public class MachineComplexityEvaluatorEquivalenceTest {
 
         for (; keyIndex < keyCount; keyIndex++) {
             String patternSet = patternSetValues.get(random.nextInt(patternSetValues.size()));
-            // A fifth of keys nest their pattern one level deep.
             if (random.nextInt(5) == 0) {
                 members.add("\"" + keys.get(keyIndex) + "\": {\"inner\": " + patternSet + "}");
             } else {

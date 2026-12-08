@@ -272,13 +272,10 @@ public class EventTest {
         ObjectMapper objectMapper = new ObjectMapper();
         for (int i = 0; i < jsonFromRFC.length; i++) {
             String json = jsonFromRFC[i];
-            // test method which accepts raw json
             List<String> nameVals = Event.flatten(json);
-            // test method which accepts parsed json
             JsonNode rootNode = objectMapper.readTree(json);
             List<String> nameValsWithParsedJson = Event.flatten(rootNode);
 
-            // verify both paths tpo flatten an event produce equivalent results
             assertEquals(nameValsWithParsedJson, nameVals);
 
             assertEquals(desiredNameVals[i].length, nameVals.size());

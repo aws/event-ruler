@@ -61,13 +61,8 @@ final class MachineComplexityEvaluatorCorpus {
         EXPENSIVE
     }
 
-    /**
-     * One machine of the corpus.
-     */
     static final class Entry {
-        /** Short name, used in test names, benchmark output and {@code -Druler.perf.only}. */
         final String name;
-        /** The rule JSON the machine is built from. */
         private final String rule;
         /** The complexity an uncapped evaluation reports. */
         final int expectedComplexity;
@@ -79,7 +74,6 @@ final class MachineComplexityEvaluatorCorpus {
          * capped and an uncapped count.
          */
         final int expectedWalks;
-        /** Cost class of the uncapped evaluation. */
         final Tier tier;
 
         private Entry(String name, String rule, int expectedComplexity, int expectedWalks, Tier tier) {
@@ -148,8 +142,6 @@ final class MachineComplexityEvaluatorCorpus {
         // character sequences following a wildcard character.
         entries.add(new Entry("multi-star-50", oneKey("zzz", wildcards(multiStar(50))), 101, 1, Tier.FAST));
         entries.add(new Entry("multi-star-100", oneKey("zzz", wildcards(multiStar(100))), 201, 1, Tier.FAST));
-        // The same 100-repeat machine behind an absent-key pattern whose key sorts before it: the evaluator follows the
-        // NameMatcher edge and reports the open machine's 201.
         entries.add(new Entry("multi-star-100-behind-absent-key", behindAbsentKey("zzz", wildcards(multiStar(100))),
                 201, 1, Tier.FAST));
         // m patterns "*<token>*" sharing the leading star: complexity 3m. Uncapped evaluation is exponential in m
@@ -169,9 +161,6 @@ final class MachineComplexityEvaluatorCorpus {
         return Collections.unmodifiableList(entries);
     }
 
-    // ---- rule builders -------------------------------------------------------------------------------------------
-
-    /** {@code {"<key>": <patterns>}} */
     private static String oneKey(String key, String patterns) {
         return "{\"" + key + "\": " + patterns + "}";
     }
@@ -181,7 +170,6 @@ final class MachineComplexityEvaluatorCorpus {
         return "{\"aaa\": [{\"exists\": false}], \"" + key + "\": " + patterns + "}";
     }
 
-    /** A JSON array of {@code {"wildcard": "<s>"}} patterns. */
     private static String wildcards(String... values) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < values.length; i++) {
@@ -190,7 +178,6 @@ final class MachineComplexityEvaluatorCorpus {
         return sb.append(']').toString();
     }
 
-    /** A JSON array holding one {@code {"anything-but": {"wildcard": [...]}}} pattern over all the values. */
     private static String anythingButWildcards(String... values) {
         StringBuilder sb = new StringBuilder("[{\"anything-but\": {\"wildcard\": [");
         for (int i = 0; i < values.length; i++) {
@@ -199,7 +186,6 @@ final class MachineComplexityEvaluatorCorpus {
         return sb.append("]}}]").toString();
     }
 
-    /** A JSON array of quoted exact-match values. */
     private static String exactValues(List<String> values) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < values.size(); i++) {
@@ -208,7 +194,6 @@ final class MachineComplexityEvaluatorCorpus {
         return sb.append(']').toString();
     }
 
-    /** {@code "*a"} repeated the given number of times, then {@code "*"}: n + 1 stars, 2n + 1 characters. */
     private static String[] multiStar(int repeats) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < repeats; i++) {
@@ -217,7 +202,6 @@ final class MachineComplexityEvaluatorCorpus {
         return new String[] {sb.append('*').toString()};
     }
 
-    /** {@code "*<token>*"} for the given number of distinct two-letter tokens. */
     private static String[] leadingStarSet(int patterns) {
         String[] values = new String[patterns];
         for (int i = 0; i < patterns; i++) {
@@ -226,10 +210,6 @@ final class MachineComplexityEvaluatorCorpus {
         return values;
     }
 
-    /**
-     * Two error codes x 50 event names (two shared-prefix families) x 21 event sources (one shared-suffix family) as
-     * exact-match lists on keys sorting ahead of the anything-but set.
-     */
     private static String valueListsThenAnythingBut() {
         List<String> eventNames = new ArrayList<>();
         for (int i = 0; i < 25; i++) {

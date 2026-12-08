@@ -129,7 +129,6 @@ public class IntIntMapTest {
 
     @Test
     public void stressTest() {
-        // deterministic seed to prevent unit test flakiness
         long seed = 1;
         Random random = new Random(seed);
 
@@ -151,7 +150,6 @@ public class IntIntMapTest {
                 Assert.assertEquals(baseline.size(), map.size());
             }
 
-            // Now remove half, randomly
             Set<Integer> baselineKeys = new HashSet<>(baseline.keySet());
             for (Integer key : baselineKeys) {
                 if (random.nextBoolean()) {
@@ -164,12 +162,10 @@ public class IntIntMapTest {
 
     @Test
     public void stressTest_rehash() {
-        // deterministic seed to prevent unit test flakiness
         long seed = 1;
         Random random = new Random(seed);
 
         for (int trial = 0; trial < 100_000; trial++) {
-            // start the map off with the smallest possible initial capacity
             IntIntMap map = new IntIntMap(1);
             Map<Integer, Integer> baseline = new HashMap<>();
 

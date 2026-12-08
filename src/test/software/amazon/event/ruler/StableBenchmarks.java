@@ -158,10 +158,8 @@ public class StableBenchmarks {
 
     private final List<String> citylots2 = new ArrayList<>();
 
-    /** Results collected across all rule types in this run, for CSV output. */
     private final Map<String, RuleTypeResult> results = new LinkedHashMap<>();
 
-    /** Run every rule type end-to-end, unless filtered via {@code ruler.perf.only}. */
     @Test
     public void runAll() throws Exception {
         Assume.assumeTrue(
@@ -216,8 +214,6 @@ public class StableBenchmarks {
         maybeWriteCsv();
     }
 
-    // --- Header / output -----------------------------------------------
-
     private void printHeader(int warmup, int measure, List<String> only, boolean verbose) {
         System.out.println("========== StableBenchmarks ==========");
         System.out.printf(Locale.ROOT, "  warmup  passes : %d%n", warmup);
@@ -241,8 +237,6 @@ public class StableBenchmarks {
         }
         System.out.println();
     }
-
-    // --- Runner --------------------------------------------------------
 
     private void maybeRun(String label, String[] rules, int[] expectedMatches,
                           List<String> only, int warmupPasses, int measurePasses,
@@ -292,9 +286,6 @@ public class StableBenchmarks {
         double min = Collections.min(samples);
         double max = Collections.max(samples);
 
-        // One-liner summary. Column widths are fixed so that piping through
-        // `grep MEAN | sort` lines up nicely, and so before/after logs are
-        // visually diffable.
         System.out.printf(Locale.ROOT,
                 "  [%s] MEAN=%7.0f  STDDEV=%6.0f  (%4.1f%%)  MIN=%7.0f  MAX=%7.0f  events/sec%n",
                 padLabel(label), mean, stddev, relStddev, min, max);
@@ -325,8 +316,6 @@ public class StableBenchmarks {
         }
         long afterNs = System.nanoTime() - before;
 
-        // Sanity: reject the result if counts don't match. A perf number for
-        // a match function that doesn't return correct results is useless.
         for (int i = 0; i < rules.length; i++) {
             if (gotCounts[i] != expectedMatches[i]) {
                 throw new AssertionError("match count mismatch for rule " + i
@@ -364,8 +353,6 @@ public class StableBenchmarks {
         return events;
     }
 
-    // --- CSV output ----------------------------------------------------
-
     private void maybeWriteCsv() throws IOException {
         String csvPath = System.getProperty("ruler.perf.csv");
         if (csvPath == null || csvPath.isEmpty()) {
@@ -400,8 +387,6 @@ public class StableBenchmarks {
         }
         return sb.toString();
     }
-
-    // --- Helpers -------------------------------------------------------
 
     private static String padLabel(String label) {
         if (label.length() >= LABEL_COL_WIDTH) {
@@ -473,8 +458,6 @@ public class StableBenchmarks {
         }
         return false;
     }
-
-    // --- Result record -------------------------------------------------
 
     private static final class RuleTypeResult {
         final String label;

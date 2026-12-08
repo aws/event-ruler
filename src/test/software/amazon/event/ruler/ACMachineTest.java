@@ -564,47 +564,38 @@ public class ACMachineTest {
 
         TestEvent e;
 
-        // match an event exactly
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3");
         e.setExpected("R1");
         events.add(e);
 
-        // extras between all the fields, should still match
         e = new TestEvent("0", "\"\"", "alpha", "1", "arc", "\"xx\"", "beta", "2", "gamma", "3", "zoo", "\"keeper\"");
         e.setExpected("R1");
         events.add(e);
 
-        // fail on value
         e = new TestEvent("alpha", "1", "beta", "3", "gamma", "3");
         events.add(e);
 
-        // fire two rules
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3", "inner", "\"i0\"", "outer", "\"i1\"", "upper", "\"i2\"");
         e.setExpected("R1", "R3");
         events.add(e);
 
-        // one rule inside another
         e = new TestEvent("alpha", "1", "beta", "2", "d1", "\"v1\"", "d2", "\"v2\"", "gamma", "3");
         e.setExpected("R1", "R4");
         events.add(e);
 
-        // two rules in a funny way
         e = new TestEvent("0", "\"\"", "alpha", "1", "arc", "\"xx\"", "bar", "\"v22\"", "beta", "2", "foo", "\"v23\"", "gamma", "3",
                 "zoo", "\"keeper\"");
         e.setExpected("R1", "R2");
         events.add(e);
 
-        // match prefix rule
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"");
         e.setExpected("R5-prefix", "R7");
         events.add(e);
 
-        // match 3 rules
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"", "r5-k3", "\"r5-v3\"");
         e.setExpected("R5-prefix", "R5-super", "R5-suffix", "R7");
         events.add(e);
 
-        // single state with two branches
         e = new TestEvent("zork", "\"max\"", "x1", "11", "x6", "15", "x7", "50");
         e.setExpected("R6");
         events.add(e);
@@ -612,42 +603,34 @@ public class ACMachineTest {
         e.setExpected("R6");
         events.add(e);
 
-        // extras between all the fields, should still match
         e = new TestEvent("0", "\"\"", "alpha", "1", "arc", "\"xx\"", "beta", "2", "gamma", "3", "zoo", "\"keeper\"");
         e.setExpected("R1");
         events.add(e);
 
-        // fail on value
         e = new TestEvent("alpha", "1", "beta", "3", "gamma", "3");
         events.add(e);
 
-        // fire two rules
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3", "inner", "\"i0\"", "outer", "\"i1\"", "upper", "\"i2\"");
         e.setExpected("R1", "R3");
         events.add(e);
 
-        // one rule inside another
         e = new TestEvent("alpha", "1", "beta", "2", "d1", "\"v1\"", "d2", "\"v2\"", "gamma", "3");
         e.setExpected("R1", "R4");
         events.add(e);
 
-        // two rules in a funny way
         e = new TestEvent("0", "\"\"", "alpha", "1", "arc", "\"xx\"", "bar", "\"v22\"", "beta", "2", "foo", "\"v23\"", "gamma", "3",
                 "zoo", "\"keeper\"");
         e.setExpected("R1", "R2");
         events.add(e);
 
-        // match prefix rule
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"");
         e.setExpected("R5-prefix", "R7");
         events.add(e);
 
-        // match 3 rules
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"", "r5-k3", "\"r5-v3\"");
         e.setExpected("R5-prefix", "R5-super", "R5-suffix", "R7");
         events.add(e);
 
-        // single state with two branches
         e = new TestEvent("zork", "\"max\"", "x1", "11", "x6", "15", "x7", "50");
         e.setExpected("R6");
         events.add(e);
@@ -850,11 +833,6 @@ public class ACMachineTest {
         assertEquals(3, actual3.size());
     }
 
-    /**
-     *  Incrementally build Rule R1 by different namevalues, observing new state and rules created
-     *  Decrementally delete rule R1 by pointed namevalues, observing state and rules
-     *  which is not used have been removed.
-     */
     @Test
     public void dynamicDeleteRules() throws Exception {
         Machine machine = createMachine();
@@ -878,7 +856,6 @@ public class ACMachineTest {
         assertEquals(1, actual1.size());
 
 
-        // delete R1 subset with rule.fields
         machine.deletePatternRule(rule.name, rule.fields);
 
         List<String> actual2 = machine.rulesForJSONEvent(e.toString());
@@ -964,7 +941,6 @@ public class ACMachineTest {
 
                 int i = 0;
                 int n;
-                // this thread only return when match out 100 rules 100 times.
                 try {
                     while (i < 100) {
                         List<String> actual = machine.rulesForJSONEvent(eString);
@@ -989,7 +965,6 @@ public class ACMachineTest {
             execR.execute(new MatchRuleRunnable());
         }
 
-        // release threads to let them work
         latch.countDown();
 
         execW.shutdown();
@@ -1025,7 +1000,6 @@ public class ACMachineTest {
         sb.append('}');
         String eString = sb.toString();
 
-        // first add 100 rules into machine.
         for (int j = 0, i = 0; j<200 && i<100; j+=2,i++) {
             Rule rule = new Rule("R-" + i);
             rule.setKeys(event.get(j));
@@ -1066,7 +1040,6 @@ public class ACMachineTest {
 
                 int i = 0;
                 int n;
-                // this thread only return when match out 100 rules 100 times.
                 while (i < 100) {
                     try {
                         List<String> actual = machine.rulesForJSONEvent(eString);
@@ -1090,7 +1063,6 @@ public class ACMachineTest {
             execR.execute(new MatchRuleRunnable());
         }
 
-        // release threads to let them work
         latch.countDown();
 
         execW.shutdown();
@@ -1111,26 +1083,21 @@ public class ACMachineTest {
         String rule = "{ \"foo\": { \"bar\": [ 23 ] }}";
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String event = "{ \"foo\": {\"bar\": 23 }}";
         assertEquals(1, cut.rulesForJSONEvent(event).size());
 
-        // delete the rule, no match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
 
-        // delete it but with the wrong name.  Should be a no-op
         cut.deleteRule("r2", rule);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertFalse(cut.isEmpty());
 
-        // delete it but with the correct name.  Should be no match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertTrue(cut.isEmpty());
@@ -1149,52 +1116,42 @@ public class ACMachineTest {
         String rule5 = "{ \"foo\": { \"bar\": [ 23, 44, 45, 46, 47 ] }}";
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String event = "{ \"foo\": { \"bar\":23 }}";
         String event1 = "{ \"foo\": { \"bar\": 45 }}";
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule1);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete partial rule 45, no match
         cut.deleteRule("r1", rule2);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete rule3, partially delete 45, 44 and 46 are not existing will be ignored,
-        // so should only match 23
         cut.deleteRule("r1", rule3);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
 
-        // delete rule then should match nothing ...
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete rule4, as rule4 has nothing related with other rule, machine should do nothing.
         cut.deleteRule("r1", rule4);
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete all
         cut.deleteRule("r1", rule5);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
@@ -1209,20 +1166,17 @@ public class ACMachineTest {
 
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String event = "{\"x\": 111111111.111111}";
         String event1 = "{\"x\": 1000000000}";
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // test multiple key/value rule
         rule = "{\n" +
                 "\"m\": [\"abc\"],\n" +
                 "\"x\": [\n" +
@@ -1251,7 +1205,6 @@ public class ACMachineTest {
         String rule = "{ \"foo\": { \"bar\": [ \"ab\", \"cd\" ] }}";
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String event = "{ \"foo\": {\"bar\": \"ab\" }}";
         String event1 = "{ \"foo\": {\"bar\": \"cd\" }}";
@@ -1261,7 +1214,6 @@ public class ACMachineTest {
         assertEquals(1, cut.rulesForJSONEvent(event2).size());
 
         Map<String, List<String>> namevals = new HashMap<>();
-        // delete partial rule 23, partial match
         namevals.put("foo.bar", Collections.singletonList("\"ab\""));
         cut.deleteRule("r1", namevals);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
@@ -1300,13 +1252,12 @@ public class ACMachineTest {
         String rule1 = "{ \"foo\": { \"bar\": [ \"ab\" ] }}";
         String rule2 = "{ \"foo\": { \"bar\": [ \"cd\" ] }}";
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule1);
         cut.addRule("r2", rule2);
 
-        String event = "{ \"foo\": { \"bar\": \"ab\" }}";//{ "foo.bar", "\"ab\"" };
-        String event1 = "{ \"foo\": { \"bar\": \"cd\" }}";//{ "foo.bar", "\"cd\"" };
-        String event2 = "{ \"foo\": { \"bar\": [ \"ab\", \"cd\" ]}}";//{ "foo.bar", "\"ab\"", "foo.bar", "\"cd\"" };
+        String event = "{ \"foo\": { \"bar\": \"ab\" }}";
+        String event1 = "{ \"foo\": { \"bar\": \"cd\" }}";
+        String event2 = "{ \"foo\": { \"bar\": [ \"ab\", \"cd\" ]}}";
 
 
         assertEquals(1, cut.rulesForJSONEvent(event).size());
@@ -1314,7 +1265,6 @@ public class ACMachineTest {
         assertEquals(2, cut.rulesForJSONEvent(event2).size());
 
         Map<String, List<String>> namevals = new HashMap<>();
-        // delete partial rule 23, partial match
         namevals.put("foo.bar", Collections.singletonList("\"ab\""));
         cut.deleteRule("r1", namevals);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
@@ -1343,14 +1293,13 @@ public class ACMachineTest {
                 "\"D\" : [\"off\" ]\n" +
                 "}";
 
-        // add the rule, ensure it matches
         cut.addRule("AlarmRule1", condition1);
         cut.addRule("AlarmRule1", condition2);
 
-        String event = "{\"A\": \"on\", \"C\": \"on\", \"D\": \"off\"}"; //{ "A", "\"on\"", "C", "\"on\"",  "D", "\"off\"" };
-        String event1 = "{\"B\":\"on\", \"C\":\"on\", \"D\":\"off\"}";// { "B", "\"on\"",  "C", "\"on\"",  "D", "\"off\"" };
-        String event2 = "{\"A\":\"on\",\"B\":\"on\",\"C\":\"on\", \"D\": \"on\"}";// { "A", "\"on\"",  "B", "\"on\"",  "C", "\"on\"",  "D", "\"on\"" };
-        String event3 = "{\"A\":\"on\",\"B\":\"on\",\"C\":\"on\", \"D\":\"off\"}"; //{ "A", "\"on\"",  "B", "\"on\"",  "C", "\"on\"",  "D", "\"off\"" };
+        String event = "{\"A\": \"on\", \"C\": \"on\", \"D\": \"off\"}";
+        String event1 = "{\"B\":\"on\", \"C\":\"on\", \"D\":\"off\"}";
+        String event2 = "{\"A\":\"on\",\"B\":\"on\",\"C\":\"on\", \"D\": \"on\"}";
+        String event3 = "{\"A\":\"on\",\"B\":\"on\",\"C\":\"on\", \"D\":\"off\"}";
 
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
@@ -1382,7 +1331,6 @@ public class ACMachineTest {
                 "}";
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String eventJSON = "{\n" +
                 "\"a\": [0],\n" +
@@ -1394,7 +1342,6 @@ public class ACMachineTest {
                 "}";
         assertEquals(1, cut.rulesForJSONEvent(eventJSON).size());
 
-        // delete partial rule
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(eventJSON).size());
         assertTrue(cut.isEmpty());
@@ -1411,7 +1358,6 @@ public class ACMachineTest {
                 "}";
         Machine cut = createMachine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
 
         String event = "{" +
@@ -1432,7 +1378,6 @@ public class ACMachineTest {
         assertEquals(1, cut.rulesForJSONEvent(event).size());
         assertEquals(1, cut.rulesForJSONEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForJSONEvent(event).size());
         assertEquals(0, cut.rulesForJSONEvent(event1).size());
@@ -1841,7 +1786,6 @@ public class ACMachineTest {
 
     @Test
     public void testACWithExistFalseRule() throws Exception {
-        // exists:false on leaf node of "interfaceName"
         String rule1 = "{\n" +
                               "  \"requestContext\": {\n" +
                               "    \"taskInstances\": {\n" +
@@ -1868,7 +1812,6 @@ public class ACMachineTest {
                               "  }\n" +
                               "}";
 
-        // exists:false on leaf node of "abc"
         String rule2 = "{\n" +
                               "  \"requestContext\": {\n" +
                               "    \"taskInstances\": {\n" +
@@ -2001,7 +1944,6 @@ public class ACMachineTest {
                                 "}";
 
         Machine cut = createMachine();
-        // add the rule, ensure it matches
         cut.addRule("r1", rule1);
         cut.addRule("r2", rule2);
 
@@ -2275,13 +2217,11 @@ public class ACMachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(2, matches.size());
         assertTrue(matches.contains("rule1"));
         assertTrue(matches.contains("rule2"));
 
-        // Delete rule2, which is a subpath/prefix of rule1, and ensure full path still exists for rule1 to match
         machine.deleteRule("rule2", rule2);
 
         matches = machine.rulesForJSONEvent(event);
@@ -2306,7 +2246,6 @@ public class ACMachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2327,7 +2266,6 @@ public class ACMachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2335,7 +2273,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRule() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"foo\": [\"b\"]}";
 
@@ -2347,7 +2284,6 @@ public class ACMachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2355,7 +2291,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRule() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2367,7 +2302,6 @@ public class ACMachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2375,7 +2309,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRuleWithPrecedingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"bar\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"bar\": [\"1\"], \"foo\": [\"b\"]}";
 
@@ -2388,7 +2321,6 @@ public class ACMachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2396,7 +2328,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRuleWithPrecedingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"bar\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"bar\": [\"1\"], \"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2409,7 +2340,6 @@ public class ACMachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2417,7 +2347,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRuleWithFollowingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"zoo\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"zoo\": [\"1\"], \"foo\": [\"b\"]}";
 
@@ -2430,7 +2359,6 @@ public class ACMachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2438,7 +2366,6 @@ public class ACMachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRuleWithFollowingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"zoo\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"zoo\": [\"1\"], \"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2451,7 +2378,6 @@ public class ACMachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2471,7 +2397,6 @@ public class ACMachineTest {
                 "\"bar\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2492,7 +2417,6 @@ public class ACMachineTest {
                 "\"foo\": \"1\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2515,7 +2439,6 @@ public class ACMachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2539,7 +2462,6 @@ public class ACMachineTest {
                 "\"bar\": \"1\"" +
                 "}";
 
-        // Only rule1 and rule3 should match
         List<String> matches = machine.rulesForJSONEvent(event);
         assertEquals(2, matches.size());
         assertTrue(matches.contains("rule1"));

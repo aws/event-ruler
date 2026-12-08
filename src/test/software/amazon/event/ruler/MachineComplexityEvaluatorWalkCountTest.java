@@ -117,7 +117,6 @@ public class MachineComplexityEvaluatorWalkCountTest {
      */
     @Test
     public void testProductionShapedRuleWalksEachByteMachineOnce() throws Exception {
-        // Two shared-prefix families for the event-name list, a shared-suffix family for the event-source list.
         List<String> eventNames = new ArrayList<>(generatedValues("MakeThing", 25));
         eventNames.addAll(generatedValues("DropThing", 25));
         List<String> eventSources = new ArrayList<>();

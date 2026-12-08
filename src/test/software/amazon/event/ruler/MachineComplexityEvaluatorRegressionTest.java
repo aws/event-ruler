@@ -44,7 +44,6 @@ import static software.amazon.event.ruler.MachineComplexityEvaluatorCorpus.UNCAP
 @RunWith(Parameterized.class)
 public class MachineComplexityEvaluatorRegressionTest {
 
-    /** Upper bound for one evaluation. */
     private static final long BOUND_MS = 5_000;
 
     /** JUnit stops waiting for a test after this long and fails it; the evaluation thread runs on. */
@@ -81,7 +80,6 @@ public class MachineComplexityEvaluatorRegressionTest {
         assertEquals(entry + " complexity", Math.min(maxComplexity, entry.expectedComplexity), complexity);
         assertEquals(entry + " ByteMachine walks", entry.expectedWalks, evaluator.getWalks());
         if (maxComplexity == UNCAPPED) {
-            // The first evaluation paid the cold-JIT cost of the whole walk; the bound is taken on a second one.
             start = System.nanoTime();
             machine.evaluateComplexity(new MachineComplexityEvaluator(maxComplexity));
             elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
