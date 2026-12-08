@@ -131,7 +131,12 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  * then added again whole. Both scan events that match the combinations that
  * the delete leaves. Before the scan, both read the combination that the
  * delete names: no rule matches it after the delete, and its rule matches it
- * after the rule is added again. No other rule set deletes a rule. Not
+ * after the rule is added again. No other rule set deletes a rule. Also
+ * {@code VALUE_ON_SHORTCUT_BYTE}: on one field, for each digit {@code d} from
+ * 1 to 9 a number of twenty digits that starts with {@code d}, then one
+ * numeric range, then for each digit an address block whose path starts with
+ * {@code d}, and then the number {@code d}. It scans the nine numbers and an
+ * address of each block. Not
  * a replacement for the JMH benchmarks in {@code jmh/} — those are the right tool for
  * publication numbers. This is the right tool for <em>"did my change regress
  * anything?"</em> during CR.
@@ -178,6 +183,11 @@ public class StableBenchmarks {
     private static final String[] DELETE_OF_PART_RULES = deleteOfPartRules();
     private static final int[] DELETE_OF_PART_MATCHES = deleteOfPartMatches();
     private static final List<String> DELETE_OF_PART_EVENTS = deleteOfPartEvents();
+
+    private static final int VALUE_ON_SHORTCUT_BYTE_REPEATS = 5000;
+    private static final String[] VALUE_ON_SHORTCUT_BYTE_RULES = valueOnShortcutByteRules();
+    private static final int[] VALUE_ON_SHORTCUT_BYTE_MATCHES = valueOnShortcutByteMatches();
+    private static final List<String> VALUE_ON_SHORTCUT_BYTE_EVENTS = valueOnShortcutByteEvents();
 
     /** What a rule set does to its machine after its rules are added and before the scan is timed. */
     private interface AfterAdds {
@@ -249,6 +259,9 @@ public class StableBenchmarks {
         maybeRun("DELETE_OF_PART_THEN_ADD",
                 DELETE_OF_PART_RULES, DELETE_OF_PART_MATCHES, DELETE_OF_PART_EVENTS,
                 StableBenchmarks::deletePartOfEachRuleAndAddItAgain, only, warmup, measure, verbose);
+        maybeRun("VALUE_ON_SHORTCUT_BYTE",
+                VALUE_ON_SHORTCUT_BYTE_RULES, VALUE_ON_SHORTCUT_BYTE_MATCHES,
+                VALUE_ON_SHORTCUT_BYTE_EVENTS, only, warmup, measure, verbose);
 
         maybeWriteCsv();
     }
@@ -259,7 +272,7 @@ public class StableBenchmarks {
         System.out.println("========== StableBenchmarks ==========");
         System.out.printf(Locale.ROOT, "  warmup  passes : %d%n", warmup);
         System.out.printf(Locale.ROOT, "  measure passes : %d%n", measure);
-        System.out.printf(Locale.ROOT, "  events         : %d%n", citylots2.size());
+        System.out.printf(Locale.ROOT, "  events         : %d (citylots2)%n", citylots2.size());
         System.out.printf(Locale.ROOT, "  verbose        : %s%n", verbose);
         System.out.printf(Locale.ROOT, "  only filter    : %s%n", only == null ? "(all)" : only);
         System.out.println("  --- environment ---");
@@ -495,6 +508,39 @@ public class StableBenchmarks {
                 events.add("{\"a\": \"" + deleteOfPartValue(k, 'y') + "\", \"b\": \"1\"}");
                 events.add("{\"a\": \"" + deleteOfPartValue(k, 'x') + "\", \"b\": \"2\"}");
             }
+        }
+        return events;
+    }
+
+    // The rules in the order of their adds: the long numbers, the numeric range, the blocks, the numbers of one digit.
+    private static String[] valueOnShortcutByteRules() {
+        String[] rules = new String[28];
+        for (int d = 1; d <= 9; d++) {
+            rules[d - 1] = "{\"a\": [" + d + "1234567890123456789]}";
+            rules[9 + d] = "{\"a\": [{\"cidr\": \"" + (16 * d) + ".0.0.0/4\"}]}";
+            rules[18 + d] = "{\"a\": [" + d + "]}";
+        }
+        rules[9] = "{\"a\": [{\"numeric\": [\"<\", 10]}]}";
+        return rules;
+    }
+
+    // No event has a long number. The range matches the nine numbers, and each block and number its own event.
+    private static int[] valueOnShortcutByteMatches() {
+        int[] matches = new int[28];
+        Arrays.fill(matches, 9, 28, VALUE_ON_SHORTCUT_BYTE_REPEATS);
+        matches[9] = 9 * VALUE_ON_SHORTCUT_BYTE_REPEATS;
+        return matches;
+    }
+
+    private static List<String> valueOnShortcutByteEvents() {
+        List<String> texts = new ArrayList<>(18);
+        for (int d = 1; d <= 9; d++) {
+            texts.add("{\"a\": " + d + "}");
+            texts.add("{\"a\": \"" + (16 * d + 5) + ".1.2.3\"}");
+        }
+        List<String> events = new ArrayList<>(texts.size() * VALUE_ON_SHORTCUT_BYTE_REPEATS);
+        for (int repeat = 0; repeat < VALUE_ON_SHORTCUT_BYTE_REPEATS; repeat++) {
+            events.addAll(texts);
         }
         return events;
     }
