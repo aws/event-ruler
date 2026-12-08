@@ -78,7 +78,7 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  *
  * <h2>Comparing two revisions</h2>
  *
- * <p>The easy path is {@code scripts/perf-compare.sh &lt;before&gt; &lt;after&gt;},
+ * <p>The easy path is {@code scripts/perf-compare.sh <before> <after>},
  * which checks out each ref, runs this harness on both, and prints a
  * noise-aware delta table. See the Performance section of the README.
  *
@@ -93,23 +93,17 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  *   mvn clean test -Dtest=StableBenchmarks -Druler.perf.run=true \
  *       -Druler.perf.csv=/tmp/after.csv | tee /tmp/after.log
  *
- *   # Quick side-by-side of summary lines
- *   grep MEAN /tmp/before.log /tmp/after.log | sort
- *
- *   # Or diff the CSVs
+ *   # Diff the CSVs
  *   diff /tmp/before.csv /tmp/after.csv
  * </pre>
  *
  * <h2>Output format</h2>
  *
- * <p>Each rule type produces a single-line summary prefixed with {@code MEAN=}:
+ * <p>Each rule type produces a single-line summary:
  *
  * <pre>
- *   [WILDCARD              ] MEAN=122693  STDDEV=492  (0.4%)  MIN=121887  MAX=123221  events/sec
+ *   [WILDCARD                ] MEAN= 122693  STDDEV=   492  ( 0.4%)  MIN= 121887  MAX= 123221  events/sec
  * </pre>
- *
- * <p>Columns are space-aligned so {@code grep | sort} gives a readable diff
- * across revisions without further formatting.
  *
  * <h2>Scope</h2>
  *
@@ -293,11 +287,6 @@ public class StableBenchmarks {
         results.put(label, new RuleTypeResult(label, mean, stddev, min, max, samples));
     }
 
-    /**
-     * Build a fresh machine for this rule set and time a single scan of
-     * the events. Each pass compiles the rules from scratch, so compile cost
-     * is included. Returns events/sec for the scan.
-     */
     private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events)
             throws Exception {
         Machine machine = new Machine();
