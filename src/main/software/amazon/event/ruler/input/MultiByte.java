@@ -71,15 +71,12 @@ public final class MultiByte {
         byte[] otherBytes = other.getBytes();
         for (int i = 0; i < bytes.length; i++) {
             if (i == otherBytes.length) {
-                // otherBytes is a prefix of bytes. Thus, bytes is larger than otherBytes.
                 return false;
             }
             if (bytes[i] != otherBytes[i]) {
-                // Most significant differing byte - return if it is less for bytes than otherBytes.
                 return (0xFF & bytes[i]) < (0xFF & otherBytes[i]);
             }
         }
-        // bytes is equal to (return true if orEqualTo) or a prefix of (return true) otherBytes.
         return orEqualTo || (0xFF & bytes.length) < (0xFF & otherBytes.length);
     }
 

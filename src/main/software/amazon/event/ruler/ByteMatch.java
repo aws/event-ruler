@@ -4,13 +4,10 @@ import java.util.Collections;
 import java.util.Objects;
 import java.util.Set;
 
-/**
- * Represents a place in a ByteMachine where we have to do something in addition to just transitioning to another step.
- */
 final class ByteMatch extends SingleByteTransition  {
 
     private final Patterns pattern;
-    private final NameState nextNameState;  // the next state in the higher-level name/value machine
+    private final NameState nextNameState;
 
     ByteMatch(Patterns pattern, NameState nextNameState) {
         this.pattern = pattern;
@@ -68,7 +65,7 @@ final class ByteMatch extends SingleByteTransition  {
     }
 
     public void gatherObjects(Set<Object> objectSet, int maxObjectCount) {
-        if (!objectSet.contains(this) && objectSet.size() < maxObjectCount) { // stops looping
+        if (!objectSet.contains(this) && objectSet.size() < maxObjectCount) {
             objectSet.add(this);
             nextNameState.gatherObjects(objectSet, maxObjectCount);
         }
