@@ -48,6 +48,18 @@ if [ $# -gt 0 ]; then
     fi
 fi
 
+# `-` and some `@{...}` forms read the reflog of HEAD, which this script's
+# own checkouts add to. The script refuses them all as <after-ref> rather
+# than tell them apart.
+case "$AFTER_REF" in
+    -|*"@{"*)
+        echo "Error: <after-ref> cannot be '-' or hold '@{': $AFTER_REF" >&2
+        echo "This script's own checkouts add to the reflog, which some such" >&2
+        echo "forms read. Pass a branch, a tag, a commit id or HEAD instead." >&2
+        exit 1
+        ;;
+esac
+
 # Ensure we're in a git repo
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "Error: not inside a git repo" >&2
@@ -65,9 +77,11 @@ fi
 
 # Save current ref so we can restore
 ORIG_REF="$(git rev-parse --abbrev-ref HEAD)"
+RETURN_REF="$ORIG_REF"
 if [ "$ORIG_REF" = "HEAD" ]; then
     # detached — use commit sha
     ORIG_REF="$(git rev-parse HEAD)"
+    RETURN_REF="$ORIG_REF^{commit}"
 fi
 
 OUT_DIR="${OUT_DIR:-/tmp/ruler-perf-compare-$$}"
@@ -136,6 +150,13 @@ run_benchmark() {
 }
 
 run_benchmark "$BEFORE_REF" "$BEFORE_CSV" "$BEFORE_LOG"
+
+# git reads <after-ref> from the starting ref, as it read <before-ref>.
+# Read from <before-ref>, HEAD and what is relative to it name other
+# commits. A detached start is returned to as <id>^{commit}, since a
+# branch can have the id as its name.
+git checkout --quiet "$RETURN_REF"
+
 run_benchmark "$AFTER_REF" "$AFTER_CSV" "$AFTER_LOG"
 
 # --- Join and report ---
