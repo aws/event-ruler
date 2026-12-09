@@ -42,3 +42,5 @@ jobs:
           sparse-checkout: scripts
       - name: Test the release bundle script
         run: python3 scripts/test_release_bundle.py
+      - name: Test the perf-compare script
+        run: python3 scripts/test_perf_compare.py
