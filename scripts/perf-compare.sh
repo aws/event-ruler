@@ -128,11 +128,13 @@ run_benchmark() {
 
     echo ""
     echo "  Running StableBenchmarks (output -> $log)..."
+    # Under `set -u`, a bash before 4.4 takes "${MVN_EXTRA_ARGS[@]}" of an empty
+    # array for an unbound variable, hence the ${...+...} form.
     mvn clean test \
         -Dtest=StableBenchmarks \
         -Druler.perf.run=true \
         -Druler.perf.csv="$csv" \
-        "${MVN_EXTRA_ARGS[@]}" \
+        ${MVN_EXTRA_ARGS[@]+"${MVN_EXTRA_ARGS[@]}"} \
         > "$log" 2>&1 || {
         echo ""
         echo "Benchmark run failed for $ref. Log tail:"
