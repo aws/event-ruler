@@ -38,14 +38,8 @@ public class GenericMachine<T> {
      */
     private static final int MAXIMUM_RULE_SIZE = 256;
 
-    /**
-     * Configuration for the Machine.
-     */
     private final GenericMachineConfiguration configuration;
 
-    /**
-     * The start state of matching and adding rules.
-     */
     private final NameState startState = new NameState();
 
     /**
@@ -57,9 +51,6 @@ public class GenericMachine<T> {
      */
     private final Map<String, Integer> fieldStepsUsedRefCount = new ConcurrentHashMap<>();
 
-    /**
-     * Generate context for a sub-rule that can be passed through relevant methods.
-     */
     private final SubRuleContext.Generator subRuleContextGenerator = new SubRuleContext.Generator();
 
     /**
@@ -77,8 +68,8 @@ public class GenericMachine<T> {
     }
 
     /**
-     * Return any rules that match the fields in the event in a way that is Array-Consistent (thus trailing "AC" on
-     *  names of implementing classes). Array-Consistent means that we reject matches where fields which are members
+     * Return any rules that match the fields in the event in a way that is Array-Consistent.
+     *  Array-Consistent means that we reject matches where fields which are members
      *  of different elements of the same JSON array in the event are matched.
      * @param jsonEvent The JSON representation of the event
      * @return list of rule names that match. The list may be empty but never null.
@@ -149,11 +140,6 @@ public class GenericMachine<T> {
         return (List<T>) Finder.rulesForEvent(event, this, subRuleContextGenerator);
     }
 
-    /**
-     * The root state for the machine
-     *
-     * @return the root state, null if the machine has no rules in it
-     */
     final NameState getStartState() {
         return startState;
     }
@@ -162,12 +148,6 @@ public class GenericMachine<T> {
         return subRuleContextGenerator;
     }
 
-    /**
-     * Check to see whether a field step name is actually used in any rule.
-     *
-     * @param stepName the field step name to check
-     * @return true if the field is used in any rule, false otherwise
-     */
     boolean isFieldStepUsed(final String stepName) {
         if (fieldStepsUsedRefCount.get(stepName) != null) {
             return true;
@@ -189,15 +169,16 @@ public class GenericMachine<T> {
     /**
      * Add a rule to the machine.  A rule is a set of names, each of which is associated with one or more values.
      *
-     * "synchronized" here is to ensure that only one thread is updating the machine at any point in time.
-     * This method relies on the caller not changing the arguments while it is exiting - but once it has completed,
-     *  this library has no dependence on those structures.
+     * The rule is added in a block synchronized on this machine, so only one thread is updating the machine at any
+     *  point in time.
+     * This method relies on the caller not changing the arguments while it is executing - but once it has completed,
+     *  this library has no dependence on namevals.
      * Multiple rules with the same name may be incrementally added, producing an "or" relationship with
-     *  relationship with previous namevals added for that name. E.g.
+     *  previous namevals added for that name. E.g.
      *   addRule r1  with namevalue {a,[1]}, then call again with r1 {a,[2]}, it will have same effect call addRule with
      *   r1 {a, [1,2]}
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param namevals names and values which make up the rule
      * @throws IllegalArgumentException if the value list of a field is empty
      */
@@ -215,14 +196,13 @@ public class GenericMachine<T> {
      * is associated with one or more value-patterns. These can be simple values (like "1", "a", "true")
      * or more sophisticated (like {anything-but : "1", range: { ... } })
      *
-     * @param name ARN of the rule4
+     * @param name name of the rule
      * @param namevals names and values which make up the rule
      * @throws IllegalArgumentException if the pattern list of a field is empty
      */
     public void addPatternRule(final T name, final Map<String, List<Patterns>> namevals) {
         checkRuleSize(name, namevals);
 
-        // clone namevals for ruler use.
         Map<String, List<Patterns>> namePatterns = new HashMap<>();
         for (final Map.Entry<String, List<Patterns>> nameVal : namevals.entrySet()) {
             if (nameVal.getValue().isEmpty()) {
@@ -248,15 +228,14 @@ public class GenericMachine<T> {
 
     /**
      * Delete value combinations from a rule name. Only one thread changes the machine at a time.
-     * This method relies on the caller not changing the arguments while it is executing - but once it has completed,
-     *  this library has no dependence on those structures.
+     * This method relies on the caller not changing the arguments while it is executing.
      * A rule name holds a set of value combinations: each sub-rule that addPatternRule added holds every combination
      *  of one pattern per field. This method removes the combinations of namevals from each sub-rule of the name
      *  that has the same fields, also when another add of the same name holds them. The other combinations stay.
      *  For example, after r1 {a, [1,2]}, a delete of r1 {a, [1]} leaves r1 {a, [2]}. A delete that names no
      *  combination of the name, for example a delete that is done again, changes nothing.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param namevals names and values which make up the rule
      */
     public void deletePatternRule(final T name, final Map<String, List<Patterns>> namevals) {
@@ -312,15 +291,6 @@ public class GenericMachine<T> {
                 nameState.getNonTerminalPatterns().contains(pattern);
     }
 
-    /**
-     * Delete given pattern from either NameMatcher or ByteMachine. Remove the parent NameState's transition to
-     * NameMatcher or ByteMachine if empty after pattern deletion.
-     *
-     * @param parentNameState The NameState transitioning to the NameMatcher or ByteMachine.
-     * @param key The key we transition on.
-     * @param pattern The pattern to delete.
-     * @return True if and only if transition from parent NameState was removed.
-     */
     static boolean deletePattern(final NameState parentNameState, final String key, Patterns pattern) {
         if (isNamePattern(pattern)) {
             NameMatcher<NameState> nameMatcher = parentNameState.getKeyTransitionOn(key);
@@ -348,7 +318,7 @@ public class GenericMachine<T> {
      * Add a rule to the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final String json) throws IOException {
@@ -363,7 +333,7 @@ public class GenericMachine<T> {
      * Add a rule to the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final Reader json) throws IOException {
@@ -375,10 +345,10 @@ public class GenericMachine<T> {
     }
 
     /**
-     * Add a rule from the machine.  A rule is a set of names, each of which
+     * Add a rule to the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final InputStream json) throws IOException {
@@ -393,7 +363,7 @@ public class GenericMachine<T> {
      * Add a rule to the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final byte[] json) throws IOException {
@@ -408,7 +378,7 @@ public class GenericMachine<T> {
      * Delete a rule from the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void deleteRule(final T name, final String json) throws IOException {
@@ -424,7 +394,7 @@ public class GenericMachine<T> {
      * Delete a rule from the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void deleteRule(final T name, final Reader json) throws IOException {
@@ -437,10 +407,10 @@ public class GenericMachine<T> {
     }
 
     /**
-     * Delete a rule to the machine.  A rule is a set of names, each of which
+     * Delete a rule from the machine.  A rule is a set of names, each of which
      * is associated with one or more values.
      *
-     * @param name ARN of the rule
+     * @param name name of the rule
      * @param json the JSON form of the rule
      */
     public void deleteRule(final T name, final InputStream json) throws IOException {
@@ -495,8 +465,6 @@ public class GenericMachine<T> {
             state.addKeyTransition(key, nameMatcher);
             addedKeys.add(key);
         }
-        // for each pattern, we'll provisionally add it to the BMC, which may already have it.  Pass the states
-        // list in in case the BMC doesn't already have a next-step for this pattern and needs to make a new one
         NameState lastNextState = null;
 
         if (configuration.isAdditionalNameStateReuse()) {

@@ -75,7 +75,6 @@ final class SubRuleUpdater {
             final Map<NameState, Set<SubRuleContext>> nextCandidateSubRuleIds = new HashMap<>();
             for (final Map.Entry<NameState, Set<SubRuleContext>> entry : candidateSubRuleIds.entrySet()) {
                 final NameState state = entry.getKey();
-                // matchers are null, we have nothing to delete.
                 if (state.getTransitionOn(key) == null && state.getKeyTransitionOn(key) == null) {
                     continue;
                 }
