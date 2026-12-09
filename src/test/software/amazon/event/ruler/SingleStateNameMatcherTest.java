@@ -47,7 +47,6 @@ public class SingleStateNameMatcherTest {
         nameMatcher.deletePattern(Patterns.absencePatterns());
 
         assertThat(nameMatcher.isEmpty(), is(true));
-        // delete same state again
         nameMatcher.deletePattern(Patterns.absencePatterns());
     }
 

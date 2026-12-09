@@ -17,12 +17,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static software.amazon.event.ruler.PermutationsGenerator.generateAllPermutations;
 
-/**
- * For each test, for illustrative purposes, I will provide one input string that results in the maximum number of
- * matching wildcard rule prefixes. Note there may be other input strings that achieve the same number of matching
- * wildcard rule prefixes. However, there are no input strings that result in a higher number of wildcard rule prefixes
- * (try to find one if you'd like).
- */
 public class MachineComplexityEvaluatorTest {
 
     private static final int MAX_COMPLEXITY = 100;
@@ -43,7 +37,6 @@ public class MachineComplexityEvaluatorTest {
     public void testEvaluateOnlyWildcard() {
         ByteMachine machine = new ByteMachine();
         machine.addPattern(Patterns.wildcardMatch("*"));
-        // "a" is matched by 1 wildcard prefix: "*"
         assertEquals(1, machine.evaluateComplexity(evaluator));
     }
 
@@ -81,7 +74,7 @@ public class MachineComplexityEvaluatorTest {
     public void testEvaluateOneWildcardLeadingCharTwoTrailingCharactersEqual() {
         ByteMachine machine = new ByteMachine();
         machine.addPattern(Patterns.wildcardMatch("*aa"));
-        // "ab" is matched by 3 wildcard prefixes: "*", "*a", "*aa"
+        // "aa" is matched by 3 wildcard prefixes: "*", "*a", "*aa"
         assertEquals(3, machine.evaluateComplexity(evaluator));
     }
 
@@ -458,7 +451,6 @@ public class MachineComplexityEvaluatorTest {
         }
         machine.addPattern(Patterns.wildcardMatch(builder.toString()));
 
-        // Start a complexity evaluation task.
         final int[] complexity = { -1 };
         TimerTask evaluationTask = new TimerTask() {
             @Override
@@ -468,7 +460,6 @@ public class MachineComplexityEvaluatorTest {
         };
         timer.schedule(evaluationTask, 0);
 
-        // Start a timeout task that will fail the test if complexity evaluation takes over 60 seconds.
         final boolean[] timedOut = { false };
         TimerTask timeoutTask = new TimerTask() {
             @Override
@@ -478,7 +469,6 @@ public class MachineComplexityEvaluatorTest {
         };
         timer.schedule(timeoutTask, 60000);
 
-        // Wait either for complexity evaluation to finish or for timeout to occur.
         while (complexity[0] == -1 && !timedOut[0]) {
             Thread.sleep(10);
         }
@@ -488,7 +478,6 @@ public class MachineComplexityEvaluatorTest {
         }
         assertEquals(MAX_COMPLEXITY, complexity[0]);
 
-        // Cancel the timeoutTask in case it hasn't run yet.
         timeoutTask.cancel();
     }
 
@@ -672,7 +661,6 @@ public class MachineComplexityEvaluatorTest {
                 "{\"aaa\": \"aaa\"}",
                 "{\"aaa\": \"aaa\", \"zzz\": 1}",
         };
-        // Which events each rule matches, in the order of the events above.
         boolean[][] expectedMatches = {
                 { true, false, false, false, false },
                 { true, true, false, false, false },
@@ -700,10 +688,6 @@ public class MachineComplexityEvaluatorTest {
         return matches;
     }
 
-    /**
-     * Asserts the complexity of a single-rule machine under the given evaluator and under the same evaluator with the
-     * complexity behind absent keys ignored, in both additionalNameStateReuse configurations.
-     */
     private void assertComplexityUnderBothReadings(MachineComplexityEvaluator base, String rule,
                                                    int expectedByDefault, int expectedWhenIgnored) throws Exception {
         MachineComplexityEvaluator ignoring = base.withComplexityBehindAbsentKeysIgnored(true);

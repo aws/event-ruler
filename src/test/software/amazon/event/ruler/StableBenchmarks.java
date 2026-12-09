@@ -78,7 +78,7 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  *
  * <h2>Comparing two revisions</h2>
  *
- * <p>The easy path is {@code scripts/perf-compare.sh &lt;before&gt; &lt;after&gt;},
+ * <p>The easy path is {@code scripts/perf-compare.sh <before> <after>},
  * which checks out each ref, runs this harness on both, and prints a
  * noise-aware delta table. See the Performance section of the README.
  *
@@ -93,23 +93,17 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  *   mvn clean test -Dtest=StableBenchmarks -Druler.perf.run=true \
  *       -Druler.perf.csv=/tmp/after.csv | tee /tmp/after.log
  *
- *   # Quick side-by-side of summary lines
- *   grep MEAN /tmp/before.log /tmp/after.log | sort
- *
- *   # Or diff the CSVs
+ *   # Diff the CSVs
  *   diff /tmp/before.csv /tmp/after.csv
  * </pre>
  *
  * <h2>Output format</h2>
  *
- * <p>Each rule type produces a single-line summary prefixed with {@code MEAN=}:
+ * <p>Each rule type produces a single-line summary:
  *
  * <pre>
- *   [WILDCARD              ] MEAN=122693  STDDEV=492  (0.4%)  MIN=121887  MAX=123221  events/sec
+ *   [WILDCARD                ] MEAN= 122693  STDDEV=   492  ( 0.4%)  MIN= 121887  MAX= 123221  events/sec
  * </pre>
- *
- * <p>Columns are space-aligned so {@code grep | sort} gives a readable diff
- * across revisions without further formatting.
  *
  * <h2>Scope</h2>
  *
@@ -128,14 +122,13 @@ public class StableBenchmarks {
     private static final int DEFAULT_MEASURE_PASSES = 5;
 
     // Label column width chosen to fit the longest rule type name
-    // ("ANYTHING_BUT_IGNORE_CASE") plus a small margin, so the MEAN columns
+    // ("ANYTHING_BUT_IGNORE_CASE"), so the MEAN columns
     // in the output align cleanly.
     private static final int LABEL_COL_WIDTH = 24;
 
     // Expected match counts per rule bank. Duplicated from Benchmarks.java
-    // because the originals are package-private instance fields, not static.
-    // If these drift, CL2Benchmark will also fail — they're tied to the
-    // citylots2 dataset.
+    // because the originals are private instance fields, not static.
+    // They're tied to the citylots2 dataset.
     private static final int[] EXACT_MATCHES = { 1, 101, 35, 655, 1 };
     private static final int[] WILDCARD_MATCHES = { 490, 713, 43, 2540, 1 };
     private static final int[] PREFIX_MATCHES = { 24, 442, 38, 2387, 328 };
@@ -159,10 +152,8 @@ public class StableBenchmarks {
 
     private final List<String> citylots2 = new ArrayList<>();
 
-    /** Results collected across all rule types in this run, for CSV output. */
     private final Map<String, RuleTypeResult> results = new LinkedHashMap<>();
 
-    /** Run every rule type end-to-end, unless filtered via {@code ruler.perf.only}. */
     @Test
     public void runAll() throws Exception {
         Assume.assumeTrue(
@@ -217,8 +208,6 @@ public class StableBenchmarks {
         maybeWriteCsv();
     }
 
-    // --- Header / output -----------------------------------------------
-
     private void printHeader(int warmup, int measure, List<String> only, boolean verbose) {
         System.out.println("========== StableBenchmarks ==========");
         System.out.printf(Locale.ROOT, "  warmup  passes : %d%n", warmup);
@@ -242,8 +231,6 @@ public class StableBenchmarks {
         }
         System.out.println();
     }
-
-    // --- Runner --------------------------------------------------------
 
     private void maybeRun(String label, String[] rules, int[] expectedMatches,
                           List<String> only, int warmupPasses, int measurePasses,
@@ -293,9 +280,6 @@ public class StableBenchmarks {
         double min = Collections.min(samples);
         double max = Collections.max(samples);
 
-        // One-liner summary. Column widths are fixed so that piping through
-        // `grep MEAN | sort` lines up nicely, and so before/after logs are
-        // visually diffable.
         System.out.printf(Locale.ROOT,
                 "  [%s] MEAN=%7.0f  STDDEV=%6.0f  (%4.1f%%)  MIN=%7.0f  MAX=%7.0f  events/sec%n",
                 padLabel(label), mean, stddev, relStddev, min, max);
@@ -303,11 +287,6 @@ public class StableBenchmarks {
         results.put(label, new RuleTypeResult(label, mean, stddev, min, max, samples));
     }
 
-    /**
-     * Build a fresh machine for this rule set and time a single scan of
-     * the events. Each pass compiles the rules from scratch, so compile cost
-     * is included. Returns events/sec for the scan.
-     */
     private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events)
             throws Exception {
         Machine machine = new Machine();
@@ -326,8 +305,6 @@ public class StableBenchmarks {
         }
         long afterNs = System.nanoTime() - before;
 
-        // Sanity: reject the result if counts don't match. A perf number for
-        // a match function that doesn't return correct results is useless.
         for (int i = 0; i < rules.length; i++) {
             if (gotCounts[i] != expectedMatches[i]) {
                 throw new AssertionError("match count mismatch for rule " + i
@@ -365,8 +342,6 @@ public class StableBenchmarks {
         return events;
     }
 
-    // --- CSV output ----------------------------------------------------
-
     private void maybeWriteCsv() throws IOException {
         String csvPath = System.getProperty("ruler.perf.csv");
         if (csvPath == null || csvPath.isEmpty()) {
@@ -401,8 +376,6 @@ public class StableBenchmarks {
         }
         return sb.toString();
     }
-
-    // --- Helpers -------------------------------------------------------
 
     private static String padLabel(String label) {
         if (label.length() >= LABEL_COL_WIDTH) {
@@ -474,8 +447,6 @@ public class StableBenchmarks {
         }
         return false;
     }
-
-    // --- Result record -------------------------------------------------
 
     private static final class RuleTypeResult {
         final String label;

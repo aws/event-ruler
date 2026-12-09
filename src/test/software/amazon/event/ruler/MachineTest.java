@@ -304,7 +304,6 @@ public class MachineTest {
 
         machine.deleteRule("r1", rule);
 
-        // r2 must still match after r1 is deleted.
         assertEquals(Collections.singletonList("r2"), machine.rulesForJSONEvent("{\"a\" : \"xc\"}"));
 
         machine.deleteRule("r2", rule);
@@ -360,7 +359,6 @@ public class MachineTest {
                 "\"detail.code\":[{\"prefix\":\"ev_\"}]," +
                 "\"detail.count\":[{\"numeric\":[\"<=\",2]}]," +
                 "\"detail.path\":[{\"wildcard\":\"*checkout*\"}]}";
-        // Different-shaped sibling: SAME wildcard on detail.path, differs by one extra field.
         String B = "{\"source\":[\"app.orders\"]," +
                 "\"detail.createdAt\":[{\"exists\":true}]," +
                 "\"detail.tier\":[{\"anything-but\":[\"gold\",\"silver\"]},{\"exists\":false}]," +
@@ -374,7 +372,6 @@ public class MachineTest {
                 "\"tier\":\"bronze\",\"code\":\"ev_x\",\"count\":1,\"extra\":\"sibling_only\"," +
                 "\"path\":\"/a/checkout/b\"}}";
 
-        // Different shapes sharing the wildcard clause: deleting one must never strand the other.
         for (int i = 0; i < 200; i++) {
             Machine m = Machine.builder().build();
             m.addRule("0", A);
@@ -384,7 +381,6 @@ public class MachineTest {
                     Collections.singletonList("1"), m.rulesForJSONEvent(eventB));
         }
 
-        // Identical shapes (same JSON, different names): delete one and leave exactly the other.
         for (int i = 0; i < 200; i++) {
             Machine m = Machine.builder().build();
             m.addRule("0", A);
@@ -397,7 +393,6 @@ public class MachineTest {
 
     @Test
     public void testDeleteRuleWithDifferentWildcardsStaysSafe() throws Exception {
-        // Boundary: different wildcard patterns on the same field must remain safe after delete.
         String A = "{\"x\":[{\"wildcard\":\"*aaa*\"}],\"y\":[\"exact1\"]}";
         String B = "{\"x\":[{\"wildcard\":\"*bbb*\"}],\"z\":[\"exact2\"]}";
         String event = "{\"x\":\"z-bbb-z\",\"z\":\"exact2\"}";
@@ -414,7 +409,6 @@ public class MachineTest {
 
     @Test
     public void testDeleteRuleWithSharedPrefixClauseStaysSafe() throws Exception {
-        // Boundary: a shared NON-wildcard clause (prefix) across different-shaped rules must remain safe after delete.
         String A = "{\"x\":[{\"prefix\":\"et_\"}],\"y\":[\"exact1\"]}";
         String B = "{\"x\":[{\"prefix\":\"et_\"}],\"z\":[\"exact2\"]}";
         String event = "{\"x\":\"et_abc\",\"z\":\"exact2\"}";
@@ -431,7 +425,6 @@ public class MachineTest {
 
     @Test
     public void testDeleteRuleSharingNothingStaysSafe() throws Exception {
-        // Boundary: deleting a rule that shares nothing with others must stay correct.
         String A = "{\"x\":[{\"wildcard\":\"*bar*\"}]}";
         String B = "{\"p\":[{\"wildcard\":\"*qux*\"}]}";
 
@@ -448,8 +441,6 @@ public class MachineTest {
 
     @Test
     public void testDeleteSharedWildcardThenReAddRecovers() throws Exception {
-        // Deleting one of two rules sharing a wildcard must leave the survivor matching, and re-adding the deleted
-        // rule must restore it - for any add/delete order.
         String A = "{\"x\":[{\"wildcard\":\"*bar*\"}],\"y\":[\"exact1\"]}";
         String event = "{\"x\":\"a-bar-b\",\"y\":\"exact1\"}";
 
@@ -525,14 +516,12 @@ public class MachineTest {
                 "\"dob\":\"1990-01-01\"}}";
 
         for (int i = 0; i < 200; i++) {
-            // Order A: rule1 added first.
             Machine machineA = Machine.builder().build();
             machineA.addRule("rule1", ruleJson);
             machineA.addRule("rule2", ruleJson);
             machineA.deleteRule("rule1", ruleJson);
             List<String> resultA = machineA.rulesForJSONEvent(event);
 
-            // Order B: rule2 added first.
             Machine machineB = Machine.builder().build();
             machineB.addRule("rule2", ruleJson);
             machineB.addRule("rule1", ruleJson);
@@ -983,47 +972,38 @@ public class MachineTest {
 
         TestEvent e;
 
-        // match an event exactly
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3");
         e.setExpected("R1");
         events.add(e);
 
-        // extras between all the fields, should still match
         e = new TestEvent("0", "", "alpha", "1", "arc", "xx", "beta", "2", "gamma", "3", "zoo", "keeper");
         e.setExpected("R1");
         events.add(e);
 
-        // fail on value
         e = new TestEvent("alpha", "1", "beta", "3", "gamma", "3");
         events.add(e);
 
-        // fire two rules
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3", "inner", "\"i0\"", "outer", "\"i1\"", "upper", "\"i2\"");
         e.setExpected("R1", "R3");
         events.add(e);
 
-        // one rule inside another
         e = new TestEvent("alpha", "1", "beta", "2", "d1", "\"v1\"", "d2", "\"v2\"", "gamma", "3");
         e.setExpected("R1", "R4");
         events.add(e);
 
-        // two rules in a funny way
         e = new TestEvent("0", "", "alpha", "1", "arc", "xx", "bar", "\"v22\"", "beta", "2", "foo", "\"v23\"", "gamma", "3",
                 "zoo", "keeper");
         e.setExpected("R1", "R2");
         events.add(e);
 
-        // match prefix rule
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"");
         e.setExpected("R5-prefix", "R7");
         events.add(e);
 
-        // match 3 rules
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"", "r5-k3", "\"r5-v3\"");
         e.setExpected("R5-prefix", "R5-super", "R5-suffix", "R7");
         events.add(e);
 
-        // single state with two branches
         e = new TestEvent("zork", "max", "x1", "11", "x6", "15", "x7", "50");
         e.setExpected("R6");
         events.add(e);
@@ -1031,42 +1011,34 @@ public class MachineTest {
         e.setExpected("R6");
         events.add(e);
 
-        // extras between all the fields, should still match
         e = new TestEvent("0", "", "alpha", "1", "arc", "xx", "beta", "2", "gamma", "3", "zoo", "keeper");
         e.setExpected("R1");
         events.add(e);
 
-        // fail on value
         e = new TestEvent("alpha", "1", "beta", "3", "gamma", "3");
         events.add(e);
 
-        // fire two rules
         e = new TestEvent("alpha", "1", "beta", "2", "gamma", "3", "inner", "\"i0\"", "outer", "\"i1\"", "upper", "\"i2\"");
         e.setExpected("R1", "R3");
         events.add(e);
 
-        // one rule inside another
         e = new TestEvent("alpha", "1", "beta", "2", "d1", "\"v1\"", "d2", "\"v2\"", "gamma", "3");
         e.setExpected("R1", "R4");
         events.add(e);
 
-        // two rules in a funny way
         e = new TestEvent("0", "", "alpha", "1", "arc", "xx", "bar", "\"v22\"", "beta", "2", "foo", "\"v23\"", "gamma", "3",
                 "zoo", "keeper");
         e.setExpected("R1", "R2");
         events.add(e);
 
-        // match prefix rule
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"");
         e.setExpected("R5-prefix", "R7");
         events.add(e);
 
-        // match 3 rules
         e = new TestEvent("r5-k1", "\"r5-v1\"", "r5-k2", "\"r5-v2\"", "r5-k3", "\"r5-v3\"");
         e.setExpected("R5-prefix", "R5-super", "R5-suffix", "R7");
         events.add(e);
 
-        // single state with two branches
         e = new TestEvent("zork", "max", "x1", "11", "x6", "15", "x7", "50");
         e.setExpected("R6");
         events.add(e);
@@ -1301,11 +1273,6 @@ public class MachineTest {
     }
 
 
-    /**
-     *  Incrementally build Rule R1 by different namevalues, observing new state and rules created
-     *  Decrementally delete rule R1 by pointed namevalues, observing state and rules
-     *  which is not used have been removed.
-     */
     @Test
     public void dynamicDeleteRules() {
         Machine machine = new Machine();
@@ -1329,7 +1296,6 @@ public class MachineTest {
         assertEquals(1, actual1.size());
 
 
-        // delete R1 subset with rule.fields
         machine.deletePatternRule(rule.name, rule.fields);
 
         List<String> actual2 = machine.rulesForEvent(e.mTokens);
@@ -1406,7 +1372,6 @@ public class MachineTest {
 
                 int i = 0;
                 int n;
-                // this thread only return when match out 100 rules 100 times.
                 while (i < 100) {
                     List<String> actual = machine.rulesForEvent(event);
                     // the number of matched rules will keep growing from 0 till to 100
@@ -1427,7 +1392,6 @@ public class MachineTest {
             execR.execute(new MatchRuleRunnable());
         }
 
-        // release threads to let them work
         latch.countDown();
 
         execW.shutdown();
@@ -1454,7 +1418,6 @@ public class MachineTest {
             event.add(String.format("val-%03d",i));
         }
 
-        // first add 100 rules into machine.
         for (int j = 0, i = 0; j<200 && i<100; j+=2,i++) {
             Rule rule = new Rule("R-" + i);
             rule.setKeys(event.get(j));
@@ -1495,10 +1458,8 @@ public class MachineTest {
 
                 int i = 0;
                 int n;
-                // this thread only return when match out 100 rules 100 times.
                 while (i < 100) {
                     List<String> actual = machine.rulesForEvent(event);
-                    // the number of matched rules will keep growing from 0 till to 100
                     n = actual.size();
                     if (n == 0) {
                         i++;
@@ -1516,7 +1477,6 @@ public class MachineTest {
             execR.execute(new MatchRuleRunnable());
         }
 
-        // release threads to let them work
         latch.countDown();
 
         execW.shutdown();
@@ -1537,26 +1497,21 @@ public class MachineTest {
         String rule = "{ \"foo\": { \"bar\": [ 23 ] }}";
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String[] event = { "foo.bar", "23" };
         assertEquals(1, cut.rulesForEvent(event).size());
 
-        // delete the rule, no match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForEvent(event).size());
 
-        // delete it but with the wrong name.  Should be a no-op
         cut.deleteRule("r2", rule);
         assertEquals(1, cut.rulesForEvent(event).size());
         assertFalse(cut.isEmpty());
 
-        // delete it but with the correct name.  Should be no match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertTrue(cut.isEmpty());
@@ -1575,52 +1530,42 @@ public class MachineTest {
         String rule5 = "{ \"foo\": { \"bar\": [ 23, 44, 45, 46, 47 ] }}";
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String[] event = { "foo.bar", "23" };
         String[] event1 = { "foo.bar", "45" };
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule1);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete partial rule 45, no match
         cut.deleteRule("r1", rule2);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete rule3, partially delete 45, 44 and 46 are not existing will be ignored,
-        // so should only match 23
         cut.deleteRule("r1", rule3);
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
 
-        // delete rule then should match nothing ...
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // add it back, it matches
         cut.addRule("r1", rule);
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete rule4, as rule4 has nothing related with other rule, machine should do nothing.
         cut.deleteRule("r1", rule4);
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete all
         cut.deleteRule("r1", rule5);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
@@ -1635,20 +1580,17 @@ public class MachineTest {
 
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String[] event = {"x", "111111111.111111"};
         String[] event1 = {"x", "1000000000"};
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
         assertTrue(cut.isEmpty());
 
-        // test multiple key/value rule
         rule = "{\n" +
                 "\"m\": [\"abc\"],\n" +
                 "\"x\": [\n" +
@@ -1677,7 +1619,6 @@ public class MachineTest {
         String rule = "{ \"foo\": { \"bar\": [ \"ab\", \"cd\" ] }}";
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String[] event = { "foo.bar", "\"ab\"" };
         String[] event1 = { "foo.bar", "\"cd\"" };
@@ -1687,7 +1628,6 @@ public class MachineTest {
         assertEquals(1, cut.rulesForEvent(event2).size());
 
         Map<String, List<String>> namevals = new HashMap<>();
-        // delete partial rule 23, partial match
         namevals.put("foo.bar", Collections.singletonList("\"ab\""));
         cut.deleteRule("r1", namevals);
         assertEquals(0, cut.rulesForEvent(event).size());
@@ -1713,7 +1653,6 @@ public class MachineTest {
                 "subscribeUrl", "null",
                 "topicArn", "\"arn:aws:sns:us-east-1:108960525716:cw-to-sns-to-slack\"",
                 "type", "\"Notification\""
-                //, etc
         };
 
         List<String> foundRules = rulerMachine.rulesForEvent(sortedEventFields);
@@ -1727,7 +1666,6 @@ public class MachineTest {
         String rule1 = "{ \"foo\": { \"bar\": [ \"ab\" ] }}";
         String rule2 = "{ \"foo\": { \"bar\": [ \"cd\" ] }}";
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule1);
         cut.addRule("r2", rule2);
 
@@ -1741,7 +1679,6 @@ public class MachineTest {
         assertEquals(2, cut.rulesForEvent(event2).size());
 
         Map<String, List<String>> namevals = new HashMap<>();
-        // delete partial rule 23, partial match
         namevals.put("foo.bar", Collections.singletonList("\"ab\""));
         cut.deleteRule("r1", namevals);
         assertEquals(0, cut.rulesForEvent(event).size());
@@ -1770,7 +1707,6 @@ public class MachineTest {
                 "\"D\" : [\"off\" ]\n" +
                 "}";
 
-        // add the rule, ensure it matches
         cut.addRule("AlarmRule1", condition1);
         cut.addRule("AlarmRule1", condition2);
 
@@ -1809,7 +1745,6 @@ public class MachineTest {
                 "}";
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         String[] event = {"a", "0", "b", "-0.1", "c", "0", "x", "1", "y", "0", "z", "0.1"};
         String eventJSON = "{\n" +
@@ -1823,7 +1758,6 @@ public class MachineTest {
         assertEquals(1, cut.rulesForEvent(event).size());
         assertTrue(Ruler.matchesRule(eventJSON, rule));
 
-        // delete partial rule
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertTrue(Ruler.matchesRule(eventJSON, rule));
@@ -1841,7 +1775,6 @@ public class MachineTest {
                 "}";
         Machine cut = new Machine();
 
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
 
         String event = "{" +
@@ -1862,7 +1795,6 @@ public class MachineTest {
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
@@ -1878,7 +1810,6 @@ public class MachineTest {
                 "}";
         Machine cut = new Machine();
     
-        // add the rule, ensure it matches
         cut.addRule("r1", rule);
         
         String event = "{" +
@@ -1895,7 +1826,6 @@ public class MachineTest {
         assertEquals(1, cut.rulesForEvent(event).size());
         assertEquals(1, cut.rulesForEvent(event1).size());
 
-        // delete partial rule 23, partial match
         cut.deleteRule("r1", rule);
         assertEquals(0, cut.rulesForEvent(event).size());
         assertEquals(0, cut.rulesForEvent(event1).size());
@@ -2194,13 +2124,11 @@ public class MachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(2, matches.size());
         assertTrue(matches.contains("rule1"));
         assertTrue(matches.contains("rule2"));
 
-        // Delete rule2, which is a subpath/prefix of rule1, and ensure full path still exists for rule1 to match
         machine.deleteRule("rule2", rule2);
 
         matches = machine.rulesForEvent(event);
@@ -2225,7 +2153,6 @@ public class MachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2246,7 +2173,6 @@ public class MachineTest {
                 "\"bar\": \"x\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2254,7 +2180,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRule() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"foo\": [\"b\"]}";
 
@@ -2266,7 +2191,6 @@ public class MachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2274,7 +2198,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRule() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2286,7 +2209,6 @@ public class MachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2294,7 +2216,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRuleWithPrecedingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"bar\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"bar\": [\"1\"], \"foo\": [\"b\"]}";
 
@@ -2307,7 +2228,6 @@ public class MachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2315,7 +2235,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRuleWithPrecedingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"bar\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"bar\": [\"1\"], \"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2328,7 +2247,6 @@ public class MachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2336,7 +2254,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsSingleItemSubsetOfOtherRuleWithFollowingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"zoo\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\"]}";
         String rule2 = "{\"zoo\": [\"1\"], \"foo\": [\"b\"]}";
 
@@ -2349,7 +2266,6 @@ public class MachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2357,7 +2273,6 @@ public class MachineTest {
 
     @Test
     public void testRuleIsMultipleItemSubsetOfOtherRuleWithFollowingKey() throws Exception {
-        // Second rule added pertains to same field as first rule but has a subset of the allowed values.
         String rule1 = "{\"zoo\": [\"1\"], \"foo\": [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]}";
         String rule2 = "{\"zoo\": [\"1\"], \"foo\": [\"b\", \"d\", \"f\"]}";
 
@@ -2370,7 +2285,6 @@ public class MachineTest {
                 "\"foo\": \"e\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2390,7 +2304,6 @@ public class MachineTest {
                 "\"bar\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2411,7 +2324,6 @@ public class MachineTest {
                 "\"foo\": \"1\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2434,7 +2346,6 @@ public class MachineTest {
                 "\"foo\": \"a\"" +
                 "}";
 
-        // Only rule1 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(1, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2458,7 +2369,6 @@ public class MachineTest {
                 "\"bar\": \"1\"" +
                 "}";
 
-        // Only rule1 and rule3 should match
         List<String> matches = machine.rulesForEvent(event);
         assertEquals(2, matches.size());
         assertTrue(matches.contains("rule1"));
@@ -2488,7 +2398,6 @@ public class MachineTest {
 
     @Test
     public void testSharedNameStateForMultipleAnythingButPatterns() throws Exception {
-        // Every event will match this rule because any bar that is "a" cannot also be "b".
         String rule1 = "{\"bar\": [{\"anything-but\": \"a\"}, {\"anything-but\": \"b\"}]}";
 
         Machine machine = new Machine();
@@ -2707,7 +2616,6 @@ public class MachineTest {
         machine.addRule("r1", rule1);
         assertEquals(79, machine.approximateObjectCount(10000));
 
-        // Adding the same rule multiple times should not increase object count
         for (int i = 0; i < 100; i++) {
             machine.addRule("r1", rule1);
         }
@@ -2723,7 +2631,7 @@ public class MachineTest {
         machine.addRule("r1", rule1a);
         assertEquals(79, machine.approximateObjectCount(10000));
 
-        // Adding rule with terminal key having subset of values will be treated as same rule and thus increase size
+        // Adding rule with terminal key having subset of values will be treated as same rule
         machine.addRule("r1", rule1b);
         assertEquals(79, machine.approximateObjectCount(10000));
     }
@@ -2832,7 +2740,6 @@ public class MachineTest {
         }
         assertEquals(6002, machine.approximateObjectCount(10000));
 
-        // new unique rule with many values are smaller
         machine = new Machine();
         for(int i = 0 ; i < 1000; i ++) {
             machine.addRule("lots-values-" + i, "{ \"many-values-key\" :  [ \"value" + i + " \" ] }");
@@ -3201,11 +3108,10 @@ public class MachineTest {
     public void WHEN_MultiBytePoisonRulesAddedThenDeleted_THEN_NoStickyWedge() throws Exception {
         Machine machine = new Machine();
         String poison = "{\"k\": [{\"suffix\": {\"equals-ignore-case\": \"aデé\"}}]}";
-        machine.addRule("p1", poison);   // two IDENTICAL rules on one field
+        machine.addRule("p1", poison);
         machine.addRule("p2", poison);
         machine.deleteRule("p1", poison);
         machine.deleteRule("p2", poison);
-        // Innocuous rule after the poison rules are gone must compile and match (no wedge).
         machine.addRule("ok", "{\"k\": [{\"suffix\": \"ade\"}]}");
         assertTrue(machine.rulesForJSONEvent("{\"k\": [\"zzade\"]}").contains("ok"));
         assertTrue(machine.rulesForJSONEvent("{\"k\": [\"zzaデé\"]}").isEmpty());
@@ -3261,14 +3167,12 @@ public class MachineTest {
             List<String> matches = machine.rulesForJSONEvent("{\"k\": [\"zz" + prefix + "デé\"]}");
             assertEquals(1, matches.size());
             assertTrue(matches.contains("r-" + prefix));
-            // Upper-cased prefix and non-ASCII-folded É must reach the same rule.
             List<String> foldedMatches = machine.rulesForJSONEvent(
                     "{\"k\": [\"zz" + prefix.toUpperCase(Locale.ROOT) + "デÉ\"]}");
             assertEquals(1, foldedMatches.size());
             assertTrue(foldedMatches.contains("r-" + prefix));
         }
 
-        // Delete half the family; the survivors must be unaffected.
         for (String prefix : new String[] {"a", "c", "e"}) {
             machine.deleteRule("r-" + prefix,
                     "{\"k\": [{\"suffix\": {\"equals-ignore-case\": \"" + prefix + "デé\"}}]}");
@@ -3321,7 +3225,6 @@ public class MachineTest {
         String rule = "{\"orderId\":[{\"exists\":true}]}";
         String[] withTrailer = { rule + "}", rule + "]", rule + ",", rule + " garbage", rule + "{\"x\":[1]}" };
 
-        // The default reading is strict, for String, Reader, InputStream and byte[] alike.
         Machine strict = Machine.builder().build();
         for (String bad : withTrailer) {
             try {
@@ -3351,7 +3254,6 @@ public class MachineTest {
         }
         assertTrue(strict.isEmpty());
 
-        // The option restores the pre-2.2.0 reading: the rule before the trailer is what gets added.
         Machine lenient = Machine.builder().withTrailingContentIgnored(true).build();
         for (String bad : withTrailer) {
             lenient.addRule("r", bad);

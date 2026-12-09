@@ -36,32 +36,19 @@ import static software.amazon.event.ruler.input.MultiByte.MIN_CONTINUATION_BYTE;
 import static software.amazon.event.ruler.input.MultiByte.MIN_FIRST_BYTE_FOR_ONE_BYTE_CHAR;
 import static software.amazon.event.ruler.input.MultiByte.MIN_FIRST_BYTE_FOR_TWO_BYTE_CHAR;
 
-/**
- * Represents a UTF8-byte-level state machine that matches a Ruler state machine's field values.
- * Each state is a map keyed by utf8 byte. getTransition(byte) yields a Target, which can contain either or
- *  both of the next ByteState, and the first of a chain of Matches, which indicate a match to some pattern.
- */
 @ThreadSafe
 class ByteMachine {
 
-    // Only these match types support shortcuts during traversal.
     private static final Set<MatchType> SHORTCUT_MATCH_TYPES = Collections.unmodifiableSet(
             new HashSet<>(Collections.singletonList(EXACT)));
 
     private final ByteState startState = new ByteState();
-    // For wildcard rule "*", the start state is a match.
     private ByteMatch startStateMatch;
 
-    // non-zero if the machine has a numerical-comparison pattern included.  In which case, values
-    //  should be converted to ComparableNumber before testing for matches, if possible.
-    //
     private final AtomicInteger hasNumeric = new AtomicInteger(0);
 
-    // as with the previous, but signals the presence of an attempt to match an IP address
-    //
     private final AtomicInteger hasIP = new AtomicInteger(0);
 
-    // signal the presence of suffix match in current byteMachine instance
     private final AtomicInteger hasSuffix = new AtomicInteger(0);
 
     // For anything-but patterns, we assume they've matched unless we can prove they didn't.  When we
@@ -83,14 +70,11 @@ class ByteMachine {
     private final Map<NameState, List<Patterns>> anythingButs = new ConcurrentHashMap<>();
 
     // Multiple different next-namestate steps can result from  processing a single field value, for example
-    //  "foot" matches "foot" exactly, "foo" as a prefix, and "hand" as an anything-but.  So, this
-    //  method returns a list.
+    //  "foot" matches "foot" exactly, "foo" as a prefix, and "hand" as an anything-but.
     Set<NameStateWithPattern> transitionOn(final String valString) {
 
-        // not thread-safe, but this is only used in the scope of this method on one thread
         final Set<NameStateWithPattern> transitionTo = new HashSet<>();
 
-        // Do CIDR matching if there is at least one IP pattern, then move on to NUMERIC or STRING matching below.
         if (hasIP.get() > 0) {
             try {
                 // we'll try both the quoted and unquoted version to help people whose events aren't in JSON
@@ -132,7 +116,6 @@ class ByteMachine {
         return false;
     }
 
-    // this is to support deleteRule().  It deletes the ByteStates that exist to support matching the provided pattern.
     void deletePattern(final Patterns pattern) {
         switch (pattern.type()) {
             case NUMERIC_RANGE:
@@ -188,7 +171,6 @@ class ByteMachine {
         final InputCharacter[] characters = getParser().parse(pattern.type(), pattern.pattern());
 
         if (characters.length == 1 && isWildcard(characters[0])) {
-            // Only character is wildcard. Remove the start state match.
             startStateMatch = null;
             return;
         }
@@ -203,7 +185,6 @@ class ByteMachine {
 
         for (SingleByteTransition eachTrans : trans.expand()) {
             if (charIndex < characters.length - 1) {
-                // if it is shortcut trans, we delete it directly.
                 if (eachTrans.isShortcutTrans()) {
                     deleteMatch(currentChar, byteState, pattern, eachTrans);
                 } else {
@@ -212,13 +193,11 @@ class ByteMachine {
                         deleteMatchStep(nextByteState, charIndex + 1, pattern, characters);
                     }
 
-                    // Perform handling for certain wildcard cases.
                     eachTrans = deleteMatchStepForWildcard(byteState, charIndex, pattern, characters, eachTrans,
                             nextByteState);
 
                     if (nextByteState != null &&
                             (nextByteState.hasNoTransitions() || nextByteState.hasOnlySelfReferentialTransition())) {
-                        // The transition's next state has no meaningful transitions, so compact the transition.
                         putTransitionNextState(byteState, currentChar, eachTrans, null);
                     }
                 }
@@ -247,7 +226,6 @@ class ByteMachine {
         // There will be a match using second last character on second last state when last character is
         // a wildcard. This allows empty substring to satisfy wildcard.
         if (charIndex == characters.length - 2 && isWildcard(characters[characters.length - 1])) {
-            // Delete the match.
             SingleByteTransition updatedTransition = deleteMatch(currentChar, byteState, pattern, transition);
             if (updatedTransition != null) {
                 return updatedTransition;
@@ -255,7 +233,6 @@ class ByteMachine {
 
         // Undo the machine changes for a wildcard as described in the Javadoc of addTransitionNextStateForWildcard.
         } else if (nextByteState != null && isWildcard(currentChar)) {
-            // Remove transition for all possible byte values if it leads to an only self-referencing state
             if (nextByteState.hasOnlySelfReferentialTransition()) {
                 byteState.removeTransitionForAllBytes(transition);
             }
@@ -271,7 +248,6 @@ class ByteMachine {
                 deleteMatches(characters[charIndex + 1], byteState, pattern);
             }
 
-            // Remove transition that exists for wildcard to be satisfied by empty substring.
             ByteTransition skipWildcardTransition = getTransition(byteState, characters[charIndex + 1]);
             for (SingleByteTransition eachTrans : skipWildcardTransition.expand()) {
                 ByteState skipWildcardState = eachTrans.getNextByteState();
@@ -289,20 +265,17 @@ class ByteMachine {
     // this method is only called after findRangePattern proves that matched pattern exist.
     private void deleteRangePattern(Range range) {
 
-        // if range to be deleted does not exist, just return
         if (findRangePattern(range) == null) {
             return;
         }
 
         // Inside Range pattern, there are bottom value and top value, this function will traverse each byte of bottom
         // and top value separately to hunt down all matches eligible to be deleted.
-        // The ArrayDequeue is used to save all byteStates in transition path since state associated with first byte of
-        // value to state associated with last byte of value. Then, checkAndDeleteStateAlongTraversedPath function will
-        // check each state saved in ArrayDequeue along reverse direction of traversing path and recursively check and
-        // delete match and state if it is eligible.
+        // The ArrayDeque is used to save all byteStates in transition path.
+        // Then, checkAndDeleteStateAlongTraversedPath function will
+        // check each state saved in ArrayDeque along reverse direction of traversing path and
+        // delete state if it is eligible.
         // Note: byteState is deletable only when it has no match and no transition to next byteState.
-        // Refer to definition of class ComparableNumber, the max length in bytes for Number type is 16,
-        // so here we take 16 as ArrayDeque capacity which is defined as ComparableNumber.MAX_BYTE_LENGTH.
         final ArrayDeque<AbstractMap.SimpleImmutableEntry<Byte, ByteTransition>> byteStatesTraversePathAlongRangeBottomValue =
                 new ArrayDeque<>(ComparableNumber.MAX_LENGTH_IN_BYTES);
         final ArrayDeque<AbstractMap.SimpleImmutableEntry<Byte, ByteTransition>> byteStatesTraversePathAlongRangeTopValue =
@@ -313,8 +286,6 @@ class ByteMachine {
         byteStatesTraversePathAlongRangeBottomValue.addFirst(new AbstractMap.SimpleImmutableEntry<>(range.bottom[0], forkState));
         byteStatesTraversePathAlongRangeTopValue.addFirst(new AbstractMap.SimpleImmutableEntry<>(range.top[0], forkState));
 
-        // bypass common prefix of range's bottom and top patterns
-        // we need move forward the state and save all states traversed for checking later.
         while (range.bottom[forkOffset] == range.top[forkOffset]) {
             forkState = findNextByteStateForRangePattern(forkState, range.bottom[forkOffset]);
             assert forkState != null : "forkState != null";
@@ -323,13 +294,10 @@ class ByteMachine {
             forkOffset++;
         }
 
-        // when bottom byte on forkOffset position < top byte in same position, there must be matches existing
-        // in this state, go ahead to delete matches in the fork state.
         for (byte bb : Range.digitSequence(range.bottom[forkOffset], range.top[forkOffset], false, false, range.isCIDR)) {
             deleteMatches(getParser().parse(bb), forkState, range);
         }
 
-        // process all the transitions on the bottom range bytes
         ByteTransition state = forkState;
         int lastMatchOffset = forkOffset;
 
@@ -351,8 +319,6 @@ class ByteMachine {
             }
         }
 
-        // now for last "bottom" digit
-        // see explanation in addRangePattern(), we need to delete states and matches accordingly.
         final byte lastBottom = range.bottom[range.bottom.length - 1];
         final byte lastTop = range.top[range.top.length - 1];
         if ((lastBottom < range.maxDigit()) || !range.openBottom) {
@@ -366,8 +332,6 @@ class ByteMachine {
             if (!range.openBottom) {
                 deleteMatches(getParser().parse(lastBottom), state, range);
             }
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.bottom.length - 1)) {
                 for (byte bb : Range.digitSequence(lastBottom, range.maxDigit(), false, true, range.isCIDR)) {
                     deleteMatches(getParser().parse(bb), state, range);
@@ -375,8 +339,6 @@ class ByteMachine {
             }
         }
 
-        // now process transitions along the top range bytes
-        // see explanation in addRangePattern(), we need to delete states and matches accordingly.
         state = forkState;
         lastMatchOffset = forkOffset;
         for (int offsetT = forkOffset + 1; offsetT < (range.top.length - 1); offsetT++) {
@@ -396,8 +358,6 @@ class ByteMachine {
             }
         }
 
-        // now for last "top" digit.
-        // see explanation in addRangePattern(), we need to delete states and matches accordingly.
         if ((lastTop > range.minDigit()) || !range.openTop) {
             while (lastMatchOffset < range.top.length - 1) {
                 state = findNextByteStateForRangePattern(state, range.top[lastMatchOffset]);
@@ -410,8 +370,6 @@ class ByteMachine {
                 deleteMatches(getParser().parse(lastTop), state, range);
             }
 
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.top.length - 1)) {
                 for (byte bb : Range.digitSequence((byte) range.minDigit(), lastTop, true, false, range.isCIDR)) {
                     deleteMatches(getParser().parse(bb), state, range);
@@ -419,13 +377,8 @@ class ByteMachine {
             }
         }
 
-        // by now we should have deleted all matches in all associated byteStates,
-        // now we start cleaning up ineffective byteSates along states traversed path we saved before.
         checkAndDeleteStateAlongTraversedPath(byteStatesTraversePathAlongRangeBottomValue);
         checkAndDeleteStateAlongTraversedPath(byteStatesTraversePathAlongRangeTopValue);
-
-        // well done now, we have deleted all matches pattern matched and cleaned all empty state as if that pattern
-        // wasn't added into machine before.
     }
 
     private void checkAndDeleteStateAlongTraversedPath(
@@ -442,8 +395,6 @@ class ByteMachine {
             final ByteTransition parentByteTransition = parentStatePair.getValue();
             for (SingleByteTransition singleParent : parentByteTransition.expand()) {
 
-                // Check all transitions from singleParent using childByteKey. Delete each transition that is a dead-end
-                // (i.e. transition that has no transitions itself).
                 ByteTransition transition = getTransition(singleParent, childByteKey);
                 for (SingleByteTransition eachTrans : transition.expand()) {
                     ByteState nextState = eachTrans.getNextByteState();
@@ -463,18 +414,14 @@ class ByteMachine {
         final Map<NameState, List<Patterns>> failedAnythingButs = new HashMap<>();
         final byte[] val = valString.getBytes(StandardCharsets.UTF_8);
 
-        // we need to add the name state for key existence
         addExistenceMatch(transitionTo);
 
-        // attempt to harvest the possible suffix match
         addSuffixMatch(val, transitionTo, failedAnythingButs);
 
         if (startStateMatch != null) {
             transitionTo.add(new NameStateWithPattern(startStateMatch.getNextNameState(), startStateMatch.getPattern()));
         }
 
-        // we have to do old-school indexing rather than "for (byte b : val)" because there is some special-casing
-        // on transitions on the last byte in the value array
         ByteTransition trans = startState;
         for (int valIndex = 0; valIndex < val.length; valIndex++) {
             final ByteTransition nextTrans = getTransition(trans, val[valIndex]);
@@ -483,7 +430,6 @@ class ByteMachine {
 
             if (!nextTrans.isShortcutTrans()) {
 
-                // process any matches hanging off this transition
                 for (ByteMatch match : nextTrans.getMatches()) {
                     switch (match.getPattern().type()) {
                         case EXACT:
@@ -494,7 +440,6 @@ class ByteMachine {
                             }
                             break;
                         case NUMERIC_EQ:
-                            // only matches at last character
                             if (valueType == TransitionValueType.NUMERIC && valIndex == (val.length - 1)) {
                                 transitionTo.add(new NameStateWithPattern(match.getNextNameState(), match.getPattern()));
                             }
@@ -513,7 +458,6 @@ class ByteMachine {
                             break;
 
                         case NUMERIC_RANGE:
-                            // as soon as you see the match, you've matched
                             Range range = (Range) match.getPattern();
                             if ((valueType == TransitionValueType.NUMERIC && !range.isCIDR) ||
                                     (valueType != TransitionValueType.NUMERIC && range.isCIDR)) {
@@ -523,7 +467,6 @@ class ByteMachine {
 
                         case ANYTHING_BUT:
                             AnythingBut anythingBut = (AnythingBut) match.getPattern();
-                            // only applies if at last character
                             if (valIndex == (val.length - 1) &&
                                     anythingBut.isNumeric() == (valueType == TransitionValueType.NUMERIC)) {
                                 addToAnythingButsMap(failedAnythingButs, match.getNextNameState(), match.getPattern());
@@ -531,7 +474,6 @@ class ByteMachine {
                             break;
                         case ANYTHING_BUT_IGNORE_CASE:
                         case ANYTHING_BUT_WILDCARD:
-                            // only applies if at last character
                             if (valIndex == (val.length - 1)) {
                                 addToAnythingButsMap(failedAnythingButs, match.getNextNameState(), match.getPattern());
                             }
@@ -614,12 +556,9 @@ class ByteMachine {
         // it works as performance level to avoid other type of matches from being affected by suffix checking.
         if (hasSuffix.get() > 0) {
             ByteTransition trans = startState;
-            // check the byte in reverse order in order to harvest suffix matches
             for (int valIndex = val.length - 1; valIndex >= 0; valIndex--) {
                 final ByteTransition nextTrans = getTransition(trans, val[valIndex]);
                 for (ByteMatch match : nextTrans.getMatches()) {
-                    // given we are traversing in reverse order (from right to left), only suffix matches are eligible
-                    // to be collected.
                     MatchType patternType = match.getPattern().type();
                     if (patternType == SUFFIX || patternType == SUFFIX_EQUALS_IGNORE_CASE) {
                         transitionTo.add(new NameStateWithPattern(match.getNextNameState(), match.getPattern()));
@@ -774,14 +713,11 @@ class ByteMachine {
             prevByteState = byteState;
             byteState = stateToReuse;
         }
-        // we found our way through the machine with all characters except the last having matches or shortcut.
         return addEndOfMatch(byteState, prevByteState, characters, i, pattern, nameStateToBeReturned);
     }
 
     private boolean canReuseNextByteState(ByteState byteState, ByteState nextByteState, InputCharacter[] characters,
                                           int i) {
-        // We cannot re-use nextByteState if it is non-existent (null) or if it is the same as the current byteState,
-        // meaning we are looping on a self-referencing transition.
         if (nextByteState == null || nextByteState == byteState) {
             return false;
         }
@@ -919,7 +855,7 @@ class ByteMachine {
 
     private boolean isNextCharacterFirstByteOfMultiByte(InputCharacter[] characters, int i) {
         byte firstByte = InputByte.cast(characters[i]).getByte();
-        // Since MIN_NON_FIRST_BYTE is (byte) 0x80 = -128 = Byte.MIN_VALUE, we can simply compare against
+        // Since MIN_CONTINUATION_BYTE is (byte) 0x80 = -128 = Byte.MIN_VALUE, we can simply compare against
         // MAX_NON_FIRST_BYTE to see if this is a first byte or not.
         return firstByte > MAX_NON_FIRST_BYTE;
     }
@@ -944,7 +880,6 @@ class ByteMachine {
             return false;
         }
         byte continuationByte = InputByte.cast(characters[i]).getByte();
-        // Continuation bytes have bit 7 set, and bit 6 should be unset
         return continuationByte >= MIN_CONTINUATION_BYTE && continuationByte <= MAX_CONTINUATION_BYTE;
     }
 
@@ -972,7 +907,6 @@ class ByteMachine {
             }
             bytesList.add(InputByte.cast(characters[multiByteIndex]).getByte());
         }
-        // Undoing the reverse on the byte array to get the valid char
         return new String(reverseBytesList(bytesList), StandardCharsets.UTF_8);
     }
 
@@ -1087,14 +1021,12 @@ class ByteMachine {
         transitionsToProcess.add(startState);
         ByteTransition shortcutTrans = null;
 
-        // Iterate down all possible paths in machine that match characters.
         outerLoop: for (int i = 0; i < characters.length - 1; i++) {
             Set<SingleByteTransition> nextTransitionsToProcess = new HashSet<>();
             for (SingleByteTransition trans : transitionsToProcess) {
                 ByteTransition nextTrans = getTransition(trans, characters[i]);
                 for (SingleByteTransition eachTrans : nextTrans.expand()) {
 
-                    // Shortcut and stop outer character loop
                     if (SHORTCUT_MATCH_TYPES.contains(pattern.type()) && eachTrans.isShortcutTrans()) {
                         shortcutTrans = eachTrans;
                         break outerLoop;
@@ -1105,7 +1037,6 @@ class ByteMachine {
                         continue;
                     }
 
-                    // We are interested in the first state that hasn't simply led back to trans
                     if (trans != nextByteState) {
                         nextTransitionsToProcess.add(nextByteState);
                     }
@@ -1114,7 +1045,6 @@ class ByteMachine {
             transitionsToProcess = nextTransitionsToProcess;
         }
 
-        // Get all possible transitions for final character.
         Set<ByteTransition> finalTransitionsToProcess = new HashSet<>();
         if (shortcutTrans != null) {
             finalTransitionsToProcess.add(shortcutTrans);
@@ -1135,8 +1065,6 @@ class ByteMachine {
         return nameStates;
     }
 
-    // before we accept the delete range pattern, the input range pattern must exactly match Range ByteMatch
-    //  in all path along the range.
     private NameState findRangePattern(Range range) {
 
         Set<NameState> nextNameStates = new HashSet<>();
@@ -1145,7 +1073,6 @@ class ByteMachine {
         ByteTransition forkTrans = startState;
         int forkOffset = 0;
 
-        // bypass common prefix of range's bottom and top patterns
         while (range.bottom[forkOffset] == range.top[forkOffset]) {
             forkTrans = findNextByteStateForRangePattern(forkTrans, range.bottom[forkOffset++]);
             if (forkTrans == null) {
@@ -1153,7 +1080,6 @@ class ByteMachine {
             }
         }
 
-        // fill in matches in the fork state
         for (byte bb : Range.digitSequence(range.bottom[forkOffset], range.top[forkOffset], false, false, range.isCIDR)) {
             nextNameState = findMatchForRangePattern(bb, forkTrans, range);
             if (nextNameState == null) {
@@ -1162,7 +1088,6 @@ class ByteMachine {
             nextNameStates.add(nextNameState);
         }
 
-        // process all the transitions on the bottom range bytes
         ByteTransition trans = forkTrans;
         int lastMatchOffset = forkOffset;
         for (int offsetB = forkOffset + 1; offsetB < (range.bottom.length - 1); offsetB++) {
@@ -1185,7 +1110,6 @@ class ByteMachine {
             }
         }
 
-        // now for last "bottom" digit
         final byte lastBottom = range.bottom[range.bottom.length - 1];
         final byte lastTop = range.top[range.top.length - 1];
         if ((lastBottom < range.maxDigit()) || !range.openBottom) {
@@ -1204,8 +1128,6 @@ class ByteMachine {
                 nextNameStates.add(nextNameState);
             }
 
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.bottom.length - 1)) {
                 for (byte bb : Range.digitSequence(lastBottom, range.maxDigit(), false, true, range.isCIDR)) {
                     nextNameState = findMatchForRangePattern(bb, trans, range);
@@ -1217,7 +1139,6 @@ class ByteMachine {
             }
         }
 
-        // now process transitions along the top range bytes
         trans = forkTrans;
         lastMatchOffset = forkOffset;
         for (int offsetT = forkOffset + 1; offsetT < (range.top.length - 1); offsetT++) {
@@ -1241,7 +1162,6 @@ class ByteMachine {
             }
         }
 
-        // now for last "top" digit
         if ((lastTop > range.minDigit()) || !range.openTop) {
             while (lastMatchOffset < range.top.length - 1) {
                 trans = findNextByteStateForRangePattern(trans, range.top[lastMatchOffset++]);
@@ -1257,8 +1177,6 @@ class ByteMachine {
                 }
                 nextNameStates.add(nextNameState);
             }
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.top.length - 1)) {
                 for (byte bb : Range.digitSequence(range.minDigit(), lastTop, true, false, range.isCIDR)) {
                     nextNameState = findMatchForRangePattern(bb, trans, range);
@@ -1276,20 +1194,15 @@ class ByteMachine {
         return nextNameState;
     }
 
-    //  add a numeric range expression to the byte machine.  Note; the code assumes that the patterns
-    //  are encoded as pure strings containing only decimal digits, and that the top and bottom values
-    //  are equal in length.
+    //  add a numeric range expression to the byte machine.  Note: the code assumes that the top and
+    //  bottom values are equal in length.
     private NameState addRangePattern(final Range range, final NameState nameState) {
 
-        // we prepare for one new NameSate here which will be used for range match to point to next NameSate.
-        // however, it will not be used if match is already existing. in that case, we will reuse NameSate
-        // from that match.
         NameState nextNameState = nameState == null ? new NameState() : nameState;
 
         ByteState forkState = startState;
         int forkOffset = 0;
 
-        // bypass common prefix of range's bottom and top patterns
         while (range.bottom[forkOffset] == range.top[forkOffset]) {
             forkState = findOrMakeNextByteStateForRangePattern(forkState, range.bottom, forkOffset++);
         }
@@ -1309,34 +1222,30 @@ class ByteMachine {
         // Following the top-byte transition out of the fork state leads to a state where the story is reversed;
         //  any digit lower than the top value means success, successive matches to the top value lead to similar
         //  states, and a final byte that matches the top value means failure if the interval is open at the top.
-        // There is a further complication. Consider the case [ > 00299 < 00500 ].  The machine we need to
-        //  build is like this:
+        // There is a further complication. Consider the case [ > 00299 < 00500 ], with decimal digits: 9 is the
+        //  largest digit and 0 is the smallest.  The machine we need to build is like this:
         //  State0 =0=> State1 ; State1 =0=> State2 ; State2 =3=> MATCH ; State2 =4=> MATCH
         //  That's it. Once you've seen 002 in the input, there's nothing that can follow that will be
-        //  strictly greater than the remaining 299.  Once you've seen 005 there's nothing that can
-        //  follow that will be strictly less than the remaining 500
+        //  strictly greater than the remaining 99.  Once you've seen 005 there's nothing that can
+        //  follow that will be strictly less than the remaining 00
         //  But this only works when the suffix of the bottom range pattern is all 9's or if the suffix of the
-        //  top range pattern is all 0's
+        //  top range pattern is all 0's.  The code tests range.maxDigit() and range.minDigit() in their place.
         // What could be simpler?
 
-        // fill in matches in the fork state
         for (byte bb : Range.digitSequence(range.bottom[forkOffset], range.top[forkOffset], false, false, range.isCIDR)) {
             nextNameState = insertMatchForRangePattern(bb, forkState, nextNameState, range);
         }
 
-        // process all the transitions on the bottom range bytes
         ByteState state = forkState;
 
-        // lastMatchOffset is the last offset where we know we have to put in a match
         int lastMatchOffset = forkOffset;
 
         for (int offsetB = forkOffset + 1; offsetB < (range.bottom.length - 1); offsetB++) {
 
-            // if b is Constants.MAX_DIGIT, then we should hold off adding transitions until we see a non-maxDigit digit
+            // if b is range.maxDigit(), then we should hold off adding transitions until we see a non-maxDigit digit
             //  because of the special case described above.
             byte b = range.bottom[offsetB];
             if (b < range.maxDigit()) {
-                // add transitions for any 9's we bypassed
                 while (lastMatchOffset < offsetB) {
                     state = findOrMakeNextByteStateForRangePattern(state, range.bottom, lastMatchOffset++);
                 }
@@ -1344,34 +1253,27 @@ class ByteMachine {
                 assert lastMatchOffset == offsetB : "lastMatchOffset == offsetB";
                 assert state != null : "state != null";
 
-                // now add transitions for values greater than this non-9 digit
                 for (byte bb : Range.digitSequence(b, range.maxDigit(), false, true, range.isCIDR)) {
                     nextNameState = insertMatchForRangePattern(bb, state, nextNameState, range);
                 }
             }
         }
 
-        // now for last "bottom" digit
         final byte lastBottom = range.bottom[range.bottom.length - 1];
         final byte lastTop = range.top[range.top.length - 1];
 
-        // similarly, if the last digit is 9 and we have openBottom, there can be no matches so we're done.
         if ((lastBottom < range.maxDigit()) || !range.openBottom) {
 
-            // add transitions for any 9's we bypassed
             while (lastMatchOffset < range.bottom.length - 1) {
                 state = findOrMakeNextByteStateForRangePattern(state, range.bottom, lastMatchOffset++);
             }
             assert lastMatchOffset == (range.bottom.length - 1) : "lastMatchOffset == (range.bottom.length - 1)";
             assert state != null : "state != null";
 
-            // now we insert matches for possible values of last digit
             if (!range.openBottom) {
                 nextNameState = insertMatchForRangePattern(lastBottom, state, nextNameState, range);
             }
 
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.bottom.length - 1)) {
                 for (byte bb : Range.digitSequence(lastBottom, range.maxDigit(), false, true, range.isCIDR)) {
                     nextNameState = insertMatchForRangePattern(bb, state, nextNameState, range);
@@ -1379,16 +1281,12 @@ class ByteMachine {
             }
         }
 
-        // now process transitions along the top range bytes
-        // restore the state and last match offset to fork position to start analyzing top value bytes ...
         state = forkState;
         lastMatchOffset = forkOffset;
         for (int offsetT = forkOffset + 1; offsetT < (range.top.length - 1); offsetT++) {
 
-            // if b is '0', we should hold off adding transitions until we see a non-'0' digit.
             byte b = range.top[offsetT];
 
-            // if need to add transition
             if (b > range.minDigit()) {
                 while (lastMatchOffset < offsetT) {
                     state = findOrMakeNextByteStateForRangePattern(state, range.top, lastMatchOffset++);
@@ -1396,32 +1294,24 @@ class ByteMachine {
                 assert lastMatchOffset == offsetT : "lastMatchOffset == offsetT";
                 assert state != null : "state != null";
 
-                // now add transitions for values less than this non-0 digit
                 for (byte bb : Range.digitSequence((byte) range.minDigit(), range.top[offsetT], true, false, range.isCIDR)) {
                     nextNameState = insertMatchForRangePattern(bb, state, nextNameState, range);
                 }
             }
         }
 
-        // now for last "top" digit
-
-        // similarly, if the last digit is 0 and we have openTop, there can be no matches so we're done.
         if ((lastTop > range.minDigit()) || !range.openTop) {
 
-            // add transitions for any 0's we bypassed
             while (lastMatchOffset < range.top.length - 1) {
                 state = findOrMakeNextByteStateForRangePattern(state, range.top, lastMatchOffset++);
             }
             assert lastMatchOffset == (range.top.length - 1) : "lastMatchOffset == (range.top.length - 1)";
             assert state != null : "state != null";
 
-            // now we insert matches for possible values of last digit
             if (!range.openTop) {
                 nextNameState = insertMatchForRangePattern(lastTop, state, nextNameState, range);
             }
 
-            // unless the last digit is also at the fork position, fill in the extra matches due to
-            //  the strictly-less-than condition (see discussion above)
             if (forkOffset < (range.top.length - 1)) {
                 for (byte bb : Range.digitSequence((byte) range.minDigit(), lastTop, true, false, range.isCIDR)) {
                     nextNameState = insertMatchForRangePattern(bb, state, nextNameState, range);
@@ -1448,7 +1338,6 @@ class ByteMachine {
         ByteState firstNewState = null;
         ByteState currentState = state;
         for (int k = currentIndex; k < charactersInCurrentPos.length-1; k++) {
-            // we need keep the current state always pointed to last character.
             final ByteState newByteState = new ByteState();
             newByteState.setIndeterminatePrefix(currentState.hasIndeterminatePrefix());
             if (k != currentIndex) {
@@ -1473,7 +1362,6 @@ class ByteMachine {
 
         ByteState nextState = trans.getNextByteState();
         if (nextState == null) {
-            // the next state is null => create a new state, set the transition's next state to the new state
             nextState = new ByteState();
             nextState.setIndeterminatePrefix(state.hasIndeterminatePrefix());
             putTransitionNextState(state, character, trans.expand().iterator().next(), nextState);
@@ -1481,8 +1369,6 @@ class ByteMachine {
         return nextState;
     }
 
-    //  Return the next byte state after transitioning from state using character at currentIndex. Will create it if it
-    //  doesn't exist.
     private ByteState findOrMakeNextByteState(ByteState state, ByteState prevState, final InputCharacter[] characters,
                                               int currentIndex, Patterns pattern, NameState nameState) {
         final InputCharacter character = characters[currentIndex];
@@ -1515,7 +1401,6 @@ class ByteMachine {
         return nextTrans.getTransitionForNextByteStates();
     }
 
-    // add a match type pattern, i.e. anything but a numeric range, to the byte machine.
     private NameState addMatchPattern(final ValuePatterns pattern, final NameState nameState) {
         return addMatchValue(pattern, pattern.pattern(), nameState);
     }
@@ -1541,13 +1426,10 @@ class ByteMachine {
 
         ByteTransition trans = getTransition(state, characters[charIndex]);
 
-        // If it is shortcut transition, we need do adjustment first.
         if (!trans.isEmpty() && trans.isShortcutTrans()) {
             ShortcutTransition shortcut = (ShortcutTransition) trans;
             ByteMatch match = shortcut.getMatch();
-            // In add/delete rule path, match must not be null and must not have other match
             assert match != null && SHORTCUT_MATCH_TYPES.contains(match.getPattern().type());
-            // If it is the same pattern, just return.
             if (pattern.equals(match.getPattern())) {
                 return match.getNextNameState();
             }
@@ -1555,7 +1437,6 @@ class ByteMachine {
             String valueInCurrentPos = ((ValuePatterns) match.getPattern()).pattern();
             final InputCharacter[] charactersInCurrentPos = getParser().parse(match.getPattern().type(),
                     valueInCurrentPos);
-            // find the position <m> where the common prefix ends.
             int m = charIndex;
             for (; m < charactersInCurrentPos.length && m < length; m++) {
                 if (!charactersInCurrentPos[m].equals(characters[m])) {
@@ -1569,7 +1450,6 @@ class ByteMachine {
             ByteState firstNewState = null;
             ByteState currentState = state;
             for (int k = charIndex; k < m; k++) {
-                // we need keep the current state always pointed to last character.
                 if (k != charactersInCurrentPos.length -1) {
                     final ByteState newByteState = new ByteState();
                     newByteState.setIndeterminatePrefix(currentState.hasIndeterminatePrefix());
@@ -1582,8 +1462,6 @@ class ByteMachine {
                 }
             }
 
-            // If it reached to last character, link the previous read transition in this character, else create
-            // shortcut transition. Note: at this time, the previous transition can still keep working.
             boolean isShortcutNeeded = m < charactersInCurrentPos.length - 1;
             int indexToBeChange = isShortcutNeeded ? m : charactersInCurrentPos.length - 1;
             putTransitionMatch(currentState, charactersInCurrentPos[indexToBeChange], isShortcutNeeded ?
@@ -1597,9 +1475,6 @@ class ByteMachine {
             putTransitionNextState(state, characters[charIndex], shortcut, firstNewState);
         }
 
-        // If there is a exact match transition on tail of path, after adjustment target transitions, we start
-        // looking at current remaining characters.
-        // If this is tail transition, go directly analyse the remaining characters, traverse to tail of chain:
         boolean isEligibleForShortcut = true;
         int j = charIndex;
         for (; j < (length - 1); j++) {
@@ -1627,11 +1502,8 @@ class ByteMachine {
                 prevState = state;
                 state = nextByteState;
             } else {
-                // trans has match but no next state, we need prepare a next next state to add trans for either last
-                // character or shortcut byte.
                 final ByteState newByteState = new ByteState();
                 newByteState.setIndeterminatePrefix(state.hasIndeterminatePrefix());
-                // Stream will not be empty since trans has been verified as non-empty
                 SingleByteTransition single = trans.expand().iterator().next();
                 putTransitionNextState(state, characters[j], single, newByteState);
                 prevState = state;
@@ -1644,11 +1516,9 @@ class ByteMachine {
         //  like true or false or numbers, because if we do this for numbers produced by
         //  ComparableNumber.generate(), they can be messed up by addRangePattern.
         if (SHORTCUT_MATCH_TYPES.contains(pattern.type())) {
-            // For exactly match, if it is last character already, we just put the real transition with match there.
             if (j == length - 1) {
                 return insertMatch(characters, j, state, nameState, pattern, prevState);
             } else if (isEligibleForShortcut) {
-                // If current character is not last character, create the shortcut transition with the next
                 ByteMatch byteMatch = new ByteMatch(pattern, nameState);
                 addTransition(state, characters[j], new ShortcutTransition().setMatch(byteMatch));
                 addMatchReferences(byteMatch);
@@ -1656,8 +1526,6 @@ class ByteMachine {
             }
         }
 
-        // For other match type, keep the old logic to extend all characters to byte state path and put the match in the
-        // tail state.
         for (; j < (length - 1); j++) {
             ByteState nextByteState = findOrMakeNextByteState(state, prevState, characters, j, pattern, nameState);
             prevState = state;
@@ -1678,11 +1546,9 @@ class ByteMachine {
 
         ByteMatch match = findMatch(getTransition(state, character).getMatches(), pattern);
         if (match != null) {
-            // There is a match linked to the transition that's the same type, so we just re-use its nextNameState
             return match.getNextNameState();
         }
 
-        // we make a new NameState and hook it up
         NameState nameState = nextNameState == null ? new NameState() : nextNameState;
 
         match = new ByteMatch(pattern, nameState);
@@ -1719,14 +1585,6 @@ class ByteMachine {
         return nameState;
     }
 
-    /**
-     * Gets the first transition originating from origin on character that has a next byte state of toFind.
-     *
-     * @param origin The origin transition that we will explore transitions from.
-     * @param toFind The state that we are looking for from origin's transitions.
-     * @param character The character to retrieve transitions from origin.
-     * @return Origin's first transition on character that has a next byte state of toFind, or null if not found.
-     */
     private static SingleByteTransition getTransitionHavingNextByteState(SingleByteTransition origin,
             SingleByteTransition toFind, InputCharacter character) {
         for (SingleByteTransition eachTrans : getTransition(origin, character).expand()) {
@@ -1793,14 +1651,6 @@ class ByteMachine {
         return match == null ? null : match.getNextNameState();
     }
 
-    /**
-     * Deletes any matches that exist on the given pattern that are accessed from ByteTransition transition using
-     * character.
-     *
-     * @param character The character used to transition.
-     * @param transition The transition we are transitioning from to look for matches.
-     * @param pattern The pattern whose match we are attempting to delete.
-     */
     private void deleteMatches(InputCharacter character, ByteTransition transition, Patterns pattern) {
         if (transition == null) {
             return;
@@ -1822,7 +1672,9 @@ class ByteMachine {
      * @param state The state we are transitioning from.
      * @param pattern The pattern whose match we are attempting to delete.
      * @param trans The transition to the match.
-     * @return The updated transition (may or may not be same object as trans) if the match was found. Null otherwise.
+     * @return Null if state is null or if trans holds no match on the pattern. Otherwise the result of removing the
+     *         match from a copy of trans: the next byte state if trans has one, null if trans is a ByteMatch, and a
+     *         ShortcutTransition without a match if trans is a ShortcutTransition.
      */
     private SingleByteTransition deleteMatch(InputCharacter character, ByteState state, Patterns pattern,
                                              SingleByteTransition trans) {
@@ -1937,8 +1789,6 @@ class ByteMachine {
         if (isWildcard(character)) {
             addTransitionNextStateForWildcard(state, nextState);
         } else {
-            // If the last character is the wildcard character, and we're on the second last character, set a match on
-            // the transition (turning it into a composite) before adding transitions from state and prevState.
             SingleByteTransition single = nextState;
             if (isWildcard(characters[characters.length - 1]) && currentIndex == characters.length - 2) {
                 ByteMatch match = new ByteMatch(pattern, nameState);
@@ -1991,12 +1841,10 @@ class ByteMachine {
      */
     private static void addTransitionNextStateForWildcard(ByteState state,
                                                           ByteState nextState) {
-        // Add self-referential * transition to next state (B).
         nextState.addTransitionForAllBytes(nextState);
 
         nextState.setIndeterminatePrefix(true);
 
-        // Add * transition from current state (A) to next state (B).
         state.addTransitionForAllBytes(nextState);
     }
 
@@ -2012,9 +1860,6 @@ class ByteMachine {
         removeTransition(state, character, transition);
     }
 
-    /**
-     * Returns the cloned transition with the match set.
-     */
     private static SingleByteTransition putTransitionMatch(ByteState state, InputCharacter character,
                                                            SingleByteTransition transition, ByteMatch match) {
         // In order to avoid change being felt by the concurrent query thread in the middle of change, we clone the
@@ -2113,7 +1958,7 @@ class ByteMachine {
     }
 
     public void gatherObjects(Set<Object> objectSet, int maxObjectCount) {
-        if (!objectSet.contains(this) && objectSet.size() < maxObjectCount) { // stops looping
+        if (!objectSet.contains(this) && objectSet.size() < maxObjectCount) {
             objectSet.add(this);
             startState.gatherObjects(objectSet, maxObjectCount);
             for (NameState states : anythingButs.keySet()) {

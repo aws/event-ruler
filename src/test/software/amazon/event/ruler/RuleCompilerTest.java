@@ -227,14 +227,6 @@ public class RuleCompilerTest {
         assertEquals("\"r1\"", vp1.pattern());
         assertEquals("\"r2\"", vp2.pattern());
 
-        /*
-        {
-          "detail-getType": [ "ec2/spot-bid-matched" ],
-          "detail" : {
-            "state": [ "in-service" ]
-           }
-         }
-         */
         j = "{\n"
                 + "  \"detail-getType\": [ \"ec2/spot-bid-matched\" ],\n"
                 + "  \"detail\" : { \n"
@@ -445,7 +437,7 @@ public class RuleCompilerTest {
     @Test
     public void testEndtoEndinParallel() throws Exception {
 
-        int numRules = 1000; // Number of matching rules
+        int numRules = 1000;
 
         String rule1 = "{\n"
                 + "  \"source\":[\"aws.events\"],\n"
@@ -482,7 +474,6 @@ public class RuleCompilerTest {
 
         List<String> rules = new ArrayList<>();
 
-        // Add all rules to the machine
         for (int i = 0; i < numRules; i++) {
 
             rules.add(rule1);
@@ -504,7 +495,7 @@ public class RuleCompilerTest {
     @Test
     public void testEndToEndInParallelWithDifferentEvents() throws Exception {
 
-        int numRules = 1000; // Number of matching rules
+        int numRules = 1000;
 
         String rule1 = "{\n"
                 + "  \"source\":[\"aws.events\"],\n"
@@ -541,7 +532,6 @@ public class RuleCompilerTest {
 
         List<String> rules = new ArrayList<>();
 
-        // Add all rules to the machine
         for (int i = 0; i < numRules; i++) {
 
             rules.add(String.format(rule1, i));
@@ -621,7 +611,6 @@ public class RuleCompilerTest {
 
             int i = 0;
 
-            // Add all rules to the machine
             for (String rule : rules) {
 
                 String ruleName = "rule" + i++;
@@ -686,7 +675,7 @@ public class RuleCompilerTest {
                     latch.await();
                 } catch (InterruptedException ie) {
                     //
-                } //Latch released
+                }
 
                 return machine.rulesForEvent(events);
 

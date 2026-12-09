@@ -62,17 +62,15 @@ public class ByteMachineMultiByteWildcardTest {
     // The trailing code point in each case ends in a continuation byte
     // (0x9F/0xBF/0x88 etc. all share the 10xxxxxx high bits), which is what
     // historically drove the walker past the array tail.
-    private static final String MB_WORD_1 = "\u6B21\u671F";                                   // 次期
-    private static final String MB_WORD_2 = "\u30C7\u30FC\u30BF";                             // データ
-    private static final String MB_WORD_3 = "\u30AA\u30D6\u30B8\u30A7\u30AF\u30C8";            // オブジェクト
+    private static final String MB_WORD_1 = "\u6B21\u671F";
+    private static final String MB_WORD_2 = "\u30C7\u30FC\u30BF";
+    private static final String MB_WORD_3 = "\u30AA\u30D6\u30B8\u30A7\u30AF\u30C8";
 
     // Half-width katakana (3-byte UTF-8 each) used verbatim in the original
     // prod repro. The combination 0xEF 0xBE 0x80 is what first surfaced the
     // bug — keeping it in one test case guarantees byte-level coverage of
     // that exact sequence.
-    private static final String MB_HALFWIDTH = "\uFF83\uFF9E\uFF70\uFF80";                    // ﾃﾞｰﾀ
-
-    // --- Scenario 1: smallest repro of the pre-fix crash ------------------
+    private static final String MB_HALFWIDTH = "\uFF83\uFF9E\uFF70\uFF80";
 
     /**
      * Minimal 3-rule repro: suffix rule on the same path + two wildcard rules
@@ -92,15 +90,11 @@ public class ByteMachineMultiByteWildcardTest {
         // Pre-fix: throws ClassCastException inside addRule.
         m.addRule("r-wildcard-second", wildcardRule);
 
-        // Correctness: both wildcard rules match a value containing the substring.
         assertRulesMatch(m, jsonEventWithKey("prefix_" + MB_WORD_2 + "_suffix"),
                 "r-wildcard-first", "r-wildcard-second");
-        // Suffix rule matches independently.
         assertRulesMatch(m, jsonEventWithKey("report.csv"), "r-suffix");
-        // Both match when value has the substring AND the suffix.
         assertRulesMatch(m, jsonEventWithKey(MB_WORD_2 + "_report.csv"),
                 "r-wildcard-first", "r-wildcard-second", "r-suffix");
-        // Neither matches an unrelated value.
         assertRulesMatch(m, jsonEventWithKey("unrelated.txt"));
     }
 
@@ -122,7 +116,6 @@ public class ByteMachineMultiByteWildcardTest {
         m.addRule("r-suffix", suffixRule);
         m.addRule("r-wildcard-second", wildcardRule);
 
-        // Correctness: same assertions as the reuse variant.
         assertRulesMatch(m, jsonEventWithKey("prefix_" + MB_WORD_2 + "_suffix"),
                 "r-wildcard-first", "r-wildcard-second");
         assertRulesMatch(m, jsonEventWithKey("report.csv"), "r-suffix");
@@ -130,8 +123,6 @@ public class ByteMachineMultiByteWildcardTest {
                 "r-wildcard-first", "r-wildcard-second", "r-suffix");
         assertRulesMatch(m, jsonEventWithKey("unrelated.txt"));
     }
-
-    // --- Scenario 2: coverage by multi-byte code-point width --------------
 
     /**
      * Drive the bug with several distinct multi-byte values, each added twice
@@ -150,7 +141,6 @@ public class ByteMachineMultiByteWildcardTest {
                 MB_WORD_1 + "*",
                 "*" + MB_WORD_3,
         };
-        // Corresponding event values that should match each wildcard.
         String[] matchingEventValues = new String[] {
                 "prefix_" + MB_WORD_1 + "_suffix",
                 "prefix_" + MB_WORD_2 + "_suffix",
@@ -160,7 +150,6 @@ public class ByteMachineMultiByteWildcardTest {
                 MB_WORD_1 + "_anything",
                 "anything_" + MB_WORD_3,
         };
-        // Event values that should NOT match each wildcard.
         String[] nonMatchingEventValues = new String[] {
                 "no_match_here",
                 "no_match_here",
@@ -180,23 +169,16 @@ public class ByteMachineMultiByteWildcardTest {
             m.addRule("r-suffix-" + i, suffixRule);
             m.addRule("r-wildcard-second-" + i, wildcardRule);
 
-            // Correctness: wildcard rules match the expected value.
             assertRulesMatch(m, jsonEventWithKey(matchingEventValues[i]),
                     "r-wildcard-first-" + i, "r-wildcard-second-" + i);
-            // Suffix rule matches independently.
             assertRulesMatch(m, jsonEventWithKey("data.csv"), "r-suffix-" + i);
-            // Non-matching value produces no wildcard hits.
             assertRulesMatch(m, jsonEventWithKey(nonMatchingEventValues[i]));
         }
     }
 
-    // --- Scenario 3: higher-fidelity to the prod shape --------------------
-
     /**
-     * Adds many suffix and wildcard rules in alphabetical order, interleaved
-     * the way a DDB-scan load does in production. Ensures the walker is
-     * exercised with a realistic number of sibling paths and
-     * {@code hasSuffix} values. Verifies matching correctness for each rule.
+     * Adds many suffix and wildcard rules. Ensures the walker is
+     * exercised. Verifies matching correctness for each rule.
      */
     @Test
     public void manyRulesWithMultiByteWildcards_additionalReuse_allCompileAndMatch() throws Exception {
@@ -209,7 +191,6 @@ public class ByteMachineMultiByteWildcardTest {
         m.addRule("a-suffix-3", makeSuffixKeyRule("JSYS0010_SYONIN_UTF8.csv"));
         m.addRule("a-suffix-4", makeSuffixKeyRule("_SYAIN1.csv"));
 
-        // Interleaved ASCII wildcards and multi-byte wildcards.
         m.addRule("b-wildcard-ascii-1", makeWildcardKeyRule("*GBL_FLOG*"));
         m.addRule("b-wildcard-mb-1", makeWildcardKeyRule("*" + MB_WORD_1 + "*"));
         m.addRule("b-wildcard-mb-2", makeWildcardKeyRule("*" + MB_WORD_2 + "*"));
@@ -221,19 +202,16 @@ public class ByteMachineMultiByteWildcardTest {
         m.addRule("c-wildcard-mb-2-copy", makeWildcardKeyRule("*" + MB_WORD_2 + "*"));
         m.addRule("c-wildcard-mb-3-copy", makeWildcardKeyRule("*" + MB_HALFWIDTH + "*"));
 
-        // Correctness: suffix rules match by suffix.
         assertRulesMatch(m, jsonEventWithKey("report.csv"), "a-suffix-1");
         assertRulesMatch(m, jsonEventWithKey("report.CSV"), "a-suffix-1");
         assertRulesMatch(m, jsonEventWithKey("data.csv"), "a-suffix-1", "a-suffix-2");
         assertRulesMatch(m, jsonEventWithKey("JSYS0010_SYONIN_UTF8.csv"), "a-suffix-1", "a-suffix-3");
         assertRulesMatch(m, jsonEventWithKey("SF_SYAIN1.csv"), "a-suffix-1", "a-suffix-4");
 
-        // Correctness: ASCII wildcards match.
         assertRulesMatch(m, jsonEventWithKey("prefix_GBL_FLOG_suffix"), "b-wildcard-ascii-1");
         assertRulesMatch(m, jsonEventWithKey("BSC_report.csv"),
                 "a-suffix-1", "b-wildcard-ascii-2");
 
-        // Correctness: multi-byte wildcards match (both original and copy).
         assertRulesMatch(m, jsonEventWithKey("x_" + MB_WORD_1 + "_y"),
                 "b-wildcard-mb-1", "c-wildcard-mb-1-copy");
         assertRulesMatch(m, jsonEventWithKey("x_" + MB_WORD_2 + "_y"),
@@ -241,11 +219,8 @@ public class ByteMachineMultiByteWildcardTest {
         assertRulesMatch(m, jsonEventWithKey("x_" + MB_HALFWIDTH + "_y"),
                 "b-wildcard-mb-3", "c-wildcard-mb-3-copy");
 
-        // Correctness: no false positives.
         assertRulesMatch(m, jsonEventWithKey("completely_unrelated.txt"));
     }
-
-    // --- Scenario 4: add order and state-interaction permutations ---------
 
     /**
      * Compile the same three-rule repro in every permutation of add order.
@@ -271,7 +246,6 @@ public class ByteMachineMultiByteWildcardTest {
                 m.addRule(names[idx], defs[idx]);
             }
 
-            // Correctness: same expected results regardless of add order.
             String desc = "order=" + Arrays.toString(p);
             assertRulesMatchMsg(desc, m, jsonEventWithKey("x_" + MB_WORD_2 + "_y"),
                     "W1", "W2");
@@ -282,8 +256,6 @@ public class ByteMachineMultiByteWildcardTest {
             assertRulesMatchMsg(desc, m, jsonEventWithKey("unrelated.txt"));
         }
     }
-
-    // --- Scenario 5: runtime matching preserved after fix -----------------
 
     /**
      * The fix alters the compile path, not the match path. A multi-byte
@@ -297,21 +269,17 @@ public class ByteMachineMultiByteWildcardTest {
         m.addRule("wildcard", makeWildcardKeyRule("*" + MB_WORD_2 + "*"));
         m.addRule("suffix", makeSuffixKeyRule(".csv"));
 
-        // Wildcard matches when the multi-byte substring is present.
         List<String> r1 = m.rulesForJSONEvent(jsonEventWithKey(
                 "prefix_" + MB_WORD_2 + "_suffix.txt"));
         assertEquals(Collections.singletonList("wildcard"), r1);
 
-        // Suffix-only matches cleanly.
         List<String> r2 = m.rulesForJSONEvent(jsonEventWithKey("hello.csv"));
         assertEquals(Collections.singletonList("suffix"), r2);
 
-        // Both match when both substrings are present.
         Set<String> r3 = new HashSet<>(m.rulesForJSONEvent(jsonEventWithKey(
                 MB_WORD_2 + "_payload.csv")));
         assertEquals(new HashSet<>(Arrays.asList("wildcard", "suffix")), r3);
 
-        // Neither matches for an unrelated value.
         assertEquals(Collections.emptyList(),
                 m.rulesForJSONEvent(jsonEventWithKey("unrelated.txt")));
     }
@@ -334,21 +302,17 @@ public class ByteMachineMultiByteWildcardTest {
         m.deleteRule("w2", wildcardRule);
         m.addRule("w2-again", wildcardRule);
 
-        // Correctness: w1 and w2-again match; w2 was deleted.
         assertRulesMatch(m, jsonEventWithKey("x_" + MB_WORD_2 + "_y"),
                 "w1", "w2-again");
         assertRulesMatch(m, jsonEventWithKey("report.csv"), "s");
         assertRulesMatch(m, jsonEventWithKey("unrelated.txt"));
     }
 
-    // --- Direct stress of isContinuationByte / backwards walker -----------
-
     /**
      * Direct probe of the previously-crashing call path via {@code Machine}
-     * compile. We add 50 distinct multi-byte wildcard rules, each followed
-     * by a duplicate, with suffix rules primed -- if any path through
-     * {@code canReuseNextByteState} regresses, this catches it. Verifies
-     * matching correctness for a sample of the compiled rules.
+     * compile. We add 50 multi-byte wildcard rules, each followed by a
+     * duplicate, with suffix rules primed. Verifies matching correctness
+     * for the compiled rules.
      */
     @Test
     public void stress_manyDuplicateMultiByteWildcards_additionalReuse_allCompileAndMatch() throws Exception {
@@ -373,8 +337,6 @@ public class ByteMachineMultiByteWildcardTest {
             }
         }
 
-        // Correctness: spot-check matching for each of the three word families.
-        // All rules with the same word should match an event containing that word.
         for (int wordIdx = 0; wordIdx < words.length; wordIdx++) {
             Set<String> expected = new HashSet<>();
             for (int i = wordIdx; i < 50; i += 3) {
@@ -386,22 +348,17 @@ public class ByteMachineMultiByteWildcardTest {
             assertEquals("word family " + wordIdx, expected, actual);
         }
 
-        // Suffix rules still match independently.
         assertRulesMatch(m, jsonEventWithKey("report.csv"), "suffix-prime-1");
         assertRulesMatch(m, jsonEventWithKey("report.CSV"), "suffix-prime-2");
         assertRulesMatch(m, jsonEventWithKey("report.txt"), "suffix-prime-3");
     }
 
-    // --- Helpers ----------------------------------------------------------
-
-    /** Assert that exactly {@code expectedRules} match the given event. */
     private static void assertRulesMatch(Machine m, String jsonEvent, String... expectedRules) throws Exception {
         Set<String> expected = new HashSet<>(Arrays.asList(expectedRules));
         Set<String> actual = new HashSet<>(m.rulesForJSONEvent(jsonEvent));
         assertEquals(expected, actual);
     }
 
-    /** Assert with a description prefix for better failure messages. */
     private static void assertRulesMatchMsg(String desc, Machine m, String jsonEvent, String... expectedRules) throws Exception {
         Set<String> expected = new HashSet<>(Arrays.asList(expectedRules));
         Set<String> actual = new HashSet<>(m.rulesForJSONEvent(jsonEvent));

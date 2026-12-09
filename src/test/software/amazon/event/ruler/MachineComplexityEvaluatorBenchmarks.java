@@ -66,7 +66,6 @@ public class MachineComplexityEvaluatorBenchmarks {
     private static final int DEFAULT_MEASURE_PASSES = 10;
     private static final String ROW_FORMAT = "%-36s %-9s %10d %6d %7d %10.1f %11.1f %11.1f %11.1f %10.1f%n";
 
-    /** One row of the report. */
     private static final class Row {
         final String machine;
         final String cap;
@@ -214,7 +213,6 @@ public class MachineComplexityEvaluatorBenchmarks {
         return false;
     }
 
-    /** Median wall time of {@code new Machine() + addRule}, over the measured passes. */
     private static double measureBuild(Entry entry, int warmupPasses, int measurePasses) throws Exception {
         for (int i = 0; i < warmupPasses; i++) {
             entry.build();
@@ -228,10 +226,6 @@ public class MachineComplexityEvaluatorBenchmarks {
         return median(us);
     }
 
-    /**
-     * Times {@code measurePasses} evaluations of the entry's machine under the given cap after {@code warmupPasses}
-     * unmeasured ones, asserts the reported complexity and walk count against the corpus, and prints the row.
-     */
     private static Row measureAndCheck(Entry entry, int maxComplexity, int warmupPasses, int measurePasses,
                                        double buildMedianUs) throws Exception {
         Machine machine = entry.build();

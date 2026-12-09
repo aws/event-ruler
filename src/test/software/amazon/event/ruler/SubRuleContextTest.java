@@ -19,7 +19,6 @@ public class SubRuleContextTest {
         for (int i = 0; i < 10_000_000; i++) {
             SubRuleContext.Generator generator = new SubRuleContext.Generator();
             SubRuleContext c = generator.generate(NAME);
-//            assertEquals(NAME, generator.getNameForGeneratedId(c.getId()));
             assertEquals(NAME, c.getRuleName());
         }
         System.out.println( (System.nanoTime() - start) / 1000_000 + "ms");

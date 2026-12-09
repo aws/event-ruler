@@ -26,7 +26,7 @@ public class ComparableNumberTest {
                 4_999_999_999.99997, 4_999_999_999.99998, 4_999_999_999.99999, 5_000_000_000.0,
                 499_999_999_999.99997, 499_999_999_999.99998, 499_999_999_999.99999, 5E11
         };
-        for (int i = 1; i < data.length; i++) { // -122.415028278886751
+        for (int i = 1; i < data.length; i++) {
             String s0 = ComparableNumber.generate(Double.toString(data[i-1]));
             String s1 = ComparableNumber.generate(Double.toString(data[i]));
             assertGreater(s0, s1);
@@ -157,7 +157,7 @@ public class ComparableNumberTest {
         int numberOfDoubles = 1_000_000;
         double[] doubles = new double[numberOfDoubles];
 
-        for (int i = 0; i < numberOfDoubles; i++) { // Generate doubles with at most 6 decimals
+        for (int i = 0; i < numberOfDoubles; i++) {
             double randomDouble = random.nextDouble() * 100000;
             randomDouble = Math.round(randomDouble * 1e6) / 1e6;
             randomDouble = i % 2 == 0 ? randomDouble : randomDouble * -1;
@@ -199,8 +199,6 @@ public class ComparableNumberTest {
 
     @Test
     public void tinyNumberTest() throws Exception {
-        // ComparableNumber for 1.0e-6 is 1000000000000001
-        // ComparableNumber for 4.0e-6 is 1000000000000004
         String closedRule = "{\n" +
                 "  \"a\": [ { \"numeric\": [ \">=\", 2.0e-6, \"<=\", 4.0e-6 ] } ]\n" +
                 "}";
@@ -234,15 +232,6 @@ public class ComparableNumberTest {
         }
     }
 
-    /**
-     * refer to https://www.epochconverter.com/ for eligible timestamp
-     * data1:
-     * Epoch timestamp: 1628958408
-     * Date and time (GMT): Saturday, August 14, 2021 4:26:48 PM
-     * data2:
-     * Epoch timestamp: 1629044808
-     * Date and time (GMT): Sunday, August 15, 2021 4:26:48 PM
-     */
     @Test
     public void epocTimestampRangeTest() throws Exception {
         final Map<String, String> rules  = new HashMap<String, String>() {{
@@ -285,7 +274,6 @@ public class ComparableNumberTest {
             }
         }
 
-        // delete rules, verify machine becomes empty
         for (Entry<String, String> r : rules.entrySet()) {
             m.deleteRule(r.getKey(), r.getValue());
         }
@@ -296,7 +284,7 @@ public class ComparableNumberTest {
         final char[] smallArr = less.toCharArray();
         final char[] bigArr = big.toCharArray();
 
-        for (int j = 0; j < smallArr.length; j++) { // quick check
+        for (int j = 0; j < smallArr.length; j++) {
             if (smallArr[j] == bigArr[j]) {
                 continue;
             }

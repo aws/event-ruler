@@ -117,14 +117,12 @@ public class CompoundByteTransitionTest {
         ByteMatch match4 = new ByteMatch(Patterns.exactMatch("d"), new NameState());
         ByteMatch match5 = new ByteMatch(Patterns.exactMatch("d"), new NameState());
 
-        // The shortcut gets match3. Expect this one to be excluded from CompoundByteTransition's getMatches.
         ShortcutTransition shortcut = new ShortcutTransition();
         shortcut.setMatch(match3);
 
         // ByteState will accomplish nothing.
         ByteState state = new ByteState();
 
-        // The composite gets match4.
         CompositeByteTransition composite = new CompositeByteTransition(null, match4);
 
         ByteTransition result = coalesce(new HashSet<>(Arrays.asList(

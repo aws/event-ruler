@@ -23,21 +23,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 /**
- * Runs benchmarks to measure various aspects of Ruler performance with the help of JUnit. Normally, most of
- *  the tests here are marked @Ignore because they are not required as part of normal unit testing.  However, after
- *  any nontrivial change to Ruler code, the tests should be re-run and the results checked against the performance
- *  numbers given in README.md to ensure there hasn't been a performance regression.
+ * Runs benchmarks to measure various aspects of Ruler performance with the help of JUnit.
  *
  * Several of the benchmarks operate on a large file containing 213068 JSON records averaging about 900 bytes in size.
- *  There are two slightly varying versions, citylots.json.gz and citylots2.json.gz.  Between the two of them they
- *  total ~400Mbytes, which makes Ruler a little slow to check out from git.
+ *  There are two slightly varying versions, citylots.json.gz and citylots2.json.gz.
  */
 public class Benchmarks {
 
-    // original citylots
     private static final String CITYLOTS_JSON = "src/test/data/citylots.json.gz";
 
-    // revised citylots with structured arrays
     private static final String CITYLOTS_2 = "src/test/data/citylots2.json.gz";
 
     public static final String[] EXACT_RULES = {
@@ -471,21 +465,18 @@ public class Benchmarks {
     };
     private final int[] ANYTHING_BUT_WILDCARD_MATCHES = { 212578, 212355, 213025, 210528, 213067 };
 
-    // This needs to be run with -Xms2g -Xmx2g (Dunno about the 2g but the same Xms and Xmx, and big enough
-    //  to hold several copies of the 200M in citylots2
+    // This needs to be run with -Xms2g -Xmx2g (Dunno about the 2g but the same Xms and Xmx)
     private final static int NUMBER_OF_RULES = 400000;
     private final static int NUMBER_OF_FIELD_NAMES = 10;
 
     @Test
     public void ruleMemoryBenchmark() throws Exception {
 
-        // 10 random field names
         String[] fieldNames = new String[NUMBER_OF_FIELD_NAMES];
         for (int i = 0; i < NUMBER_OF_FIELD_NAMES; i++) {
             fieldNames[i] = randomAscii(12);
         }
 
-        // now we're going to add 10K random rules and see how much memory it uses
         String ruleTemplate = "{\n" +
                 "  \"Abernathy\": {\n" +
                 "    \"-FIELD1\": [ -NUMBER1 ]\n" +
@@ -499,15 +490,9 @@ public class Benchmarks {
         for (int i = 0; i < NUMBER_OF_RULES; i++) {
             String rule = ruleTemplate;
             rule = rule.replace("-FIELD1", fieldNames[i % NUMBER_OF_FIELD_NAMES]);
-            //rule = rule.replace("-NUMBER1", Double.toString(1000000.0 * rand.nextDouble()));
             rule = rule.replace("-NUMBER1", Integer.toString(rand.nextInt(100)));
             rule = rule.replace("-PREFIX", randomAscii(6));
             rules.add(rule);
-
-            // handy when fooling with rule templates
-            // if (i < 12) {
-            //    System.out.println("R: " + rule);
-            // }
         }
 
         System.gc();
@@ -532,13 +517,11 @@ public class Benchmarks {
     @Test
     public void exactRuleMemoryBenchmark() throws Exception {
 
-        // 10 random field names
         String[] fieldNames = new String[NUMBER_OF_FIELD_NAMES];
         for (int i = 0; i < NUMBER_OF_FIELD_NAMES; i++) {
             fieldNames[i] = randomAscii(12);
         }
 
-        // now we're going to add 10K random rules and see how much memory it uses
         String ruleTemplate = "{\n" +
                 "  \"Abernathy\": {\n" +
                 "    \"-FIELD1\": [ -STR1 ]\n" +
@@ -814,13 +797,10 @@ public class Benchmarks {
         System.out.println("COMBO events/sec: " + String.format("%.1f", bm.getEPS()));
     }
 
-    // make sure we can handle nasty deep events
     @Test
     public void DeepEventBenchmark() throws Exception {
 
-        // how many levels deep we want to go
         int maxLevel = 100;
-        // we create a rule every time the number of events is a multiple of this number
         int ruleEveryNEvents = 10;
 
         ObjectMapper m = new ObjectMapper();
@@ -865,7 +845,6 @@ public class Benchmarks {
         bm.addRules(deepRules.toArray(new String[0]), deepExpected.stream().mapToInt(Integer::intValue).toArray());
         bm.run(deepEvents);
 
-        // exercise
         bm = new Benchmarker();
         bm.addRules(deepRules.toArray(new String[0]), deepExpected.stream().mapToInt(Integer::intValue).toArray());
         bm.run(deepEvents);

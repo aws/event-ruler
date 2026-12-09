@@ -10,8 +10,8 @@ import java.util.Set;
 // The idea here to share the byte which is common among the transitions, when create the exactly match, if we know, by
 // along the byte state path, the remaining path doesn't exist, instead of creating a entirely byte path and put the match in last byte,
 // we just use the first next byte which is not existing path, and use it to create the shortcut transition to link to the match directly.
-// For example, if we have value "abcdfg", current way is "a"->"b"->"c"->"d"->"e"->"f"->"g"->match0
-// while, with the shortcut transition, it is just "a"-> match0("abcdef").
+// For example, if we have value "abcdefg", the path without a shortcut is "a"->"b"->"c"->"d"->"e"->"f"->"g"->match0
+// while, with the shortcut transition, it is just "a"-> match0("abcdefg").
 // the shortcut transition to proxy to a match directly and will do the adjustment whenever adding new transitions.
 // The definition of shortcut transition is a transition which transits to a exact match only by extending a next byte
 // which doesn't exist in current byte state path. e.g. if we add value "abcdefg", "a" is the first byte in current path
@@ -26,17 +26,16 @@ import java.util.Set;
 //           |       |
 //           v       v
 //   match1-"ab"     match0-"abcdefg"
-// we take "ab" go through current state path which triggers the byteMachine extends to "b" as "a"->"b" and put the real transition
-// with match("ab") on state of "b", then do re-evaluate the match0("abcdefg"), at this time, we see, the first byte which
-// is not existing is "c", so we create a new shortcut transition of match0("abcdefg") and put it to "c", at the last step,
-// we remove the shortcut transition from "a", we leave it as the last step is to avoid any impact to concurrent read request.
+// we take "ab" go through current state path which triggers the byteMachine extends to "b" as "a"->"b", then do
+// re-evaluate the match0("abcdefg"), at this time, we see, the first byte which is not existing is "c", so we create a new
+// shortcut transition of match0("abcdefg") and put it to "c", then we remove the shortcut transition from "a", we leave it
+// until then to avoid any impact to concurrent read request. at the last step, we put the real transition with match("ab")
+// on state of "b".
 // as you see, during the whole change, we didn't change any existing data from "a" to "c", every change is newly built stuff,
 // we update existing path only once new proposal is ready.
 // Note:
 // 1) the adjustment will ensure the shortcut transition will be always at the tail position in the traverse path.
-// 2) the byte which has the shortcut transition must be always the next byte in the match which doesn't exist in existing
-//    byte path.
-// 3) shortcut Transition will only work for exactly match and should only have one match in one shortcut transition.
+// 2) shortcut Transition will only work for exactly match and should only have one match in one shortcut transition.
 public class ShortcutTransition extends SingleByteTransition {
 
     private ByteMatch match;

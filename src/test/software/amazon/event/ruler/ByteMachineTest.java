@@ -86,7 +86,6 @@ public class ByteMachineTest {
             assertEquals(0, matches.size());
         }
 
-        // exercise deletePattern
         Set<String> abs = new HashSet<>();
         abs.add("foo");
         AnythingBut ab = AnythingBut.anythingButMatch(abs);
@@ -130,7 +129,6 @@ public class ByteMachineTest {
                 4_999_999_999.99997, 4_999_999_999.99998, 4_999_999_999.99999, 5E11
         };
 
-        // Orderly add rule and random delete rules
         {
             Range[] ranges = new Range[data.length-1];
             int rangeIdx = 0;
@@ -139,7 +137,6 @@ public class ByteMachineTest {
                 cut.addPattern(Range.lessThan(Double.toString(data[i])));
                 ranges[rangeIdx++] = Range.lessThan(Double.toString(data[i]));
             }
-            // shuffle the array
             List<Range> list = Arrays.asList(ranges);
             Collections.shuffle(list);
             list.toArray(ranges);
@@ -150,7 +147,6 @@ public class ByteMachineTest {
             assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
         }
 
-        // first: less than
         for (int i = 1; i < data.length; i++) {
             ByteMachine cut = new ByteMachine();
             cut.addPattern(Range.lessThan(Double.toString(data[i])));
@@ -167,7 +163,6 @@ public class ByteMachineTest {
             assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
         }
 
-        // <=
         for (int i = 1; i < data.length; i++) {
             ByteMachine cut = new ByteMachine();
             cut.addPattern(Range.lessThanOrEqualTo(Double.toString(data[i])));
@@ -184,7 +179,6 @@ public class ByteMachineTest {
             assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
         }
 
-        // >
         for (int i = 0; i < (data.length - 1); i++) {
             ByteMachine cut = new ByteMachine();
             cut.addPattern(Range.greaterThan(Double.toString(data[i])));
@@ -201,7 +195,6 @@ public class ByteMachineTest {
             assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
         }
 
-        // >=
         for (int i = 0; i < (data.length - 1); i++) {
             ByteMachine cut = new ByteMachine();
             Range nr = Range.greaterThanOrEqualTo(Double.toString(data[i]));
@@ -219,7 +212,6 @@ public class ByteMachineTest {
             assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
         }
 
-        // open/open range
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
                 ByteMachine cut = new ByteMachine();
@@ -239,7 +231,6 @@ public class ByteMachineTest {
             }
         }
 
-        // open/closed range
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
                 ByteMachine cut = new ByteMachine();
@@ -259,7 +250,6 @@ public class ByteMachineTest {
             }
         }
 
-        // closed/open range
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
                 ByteMachine cut = new ByteMachine();
@@ -278,7 +268,6 @@ public class ByteMachineTest {
                 assertTrue("byteMachine must be empty after delete pattern", cut.isEmpty());
             }
         }
-        // closed/closed range
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
                 ByteMachine cut = new ByteMachine();
@@ -298,7 +287,6 @@ public class ByteMachineTest {
             }
         }
 
-        // overlapping ranges
         int[] containedCount = new int[data.length];
         ByteMachine cut = new ByteMachine();
         for (int i = 0; i < (data.length - 2); i++) {
@@ -317,7 +305,6 @@ public class ByteMachineTest {
             Set<NameStateWithPattern> matched = cut.transitionOn(num);
             assertEquals(containedCount[k], matched.size());
         }
-        // delete the range
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
                 Range r = Range.between(Double.toString(data[i]), false, Double.toString(data[j]), false);
@@ -338,7 +325,6 @@ public class ByteMachineTest {
             assertEquals(0, matched.size());
         }
 
-        // overlapping open ranges
         containedCount = new int[data.length];
         cut = new ByteMachine();
         for (int i = 0; i < (data.length - 2); i++) {
@@ -605,7 +591,6 @@ public class ByteMachineTest {
     @Test
     public void WHEN_PatternAdded_THEN_ItCouldBeFound_AndReturnNullForOtherPatternSearch() {
 
-        // Range pattern
         double[] data = {
                 -5E11, -4_999_999_999.99999, -4_999_999_999.99998, -4_999_999_999.99997,
                 -999999999.99999, -999999999.99, -10000, -0.000002,
@@ -630,35 +615,27 @@ public class ByteMachineTest {
         }
 
         for (int i = 1; i < data.length; i++) {
-            // first: <
             assertNull("must NOT find the range pattern", cut.findPattern(Range.lessThan(Double.toString(data[i]))));
-            // <=
             assertNull("must NOT find the range pattern", cut.findPattern(Range.lessThanOrEqualTo(Double.toString(data[i]))));
         }
         for (int i = 0; i < data.length-1; i++) {
-            // >
             assertNull("must NOT find the range pattern", cut.findPattern(Range.greaterThan(Double.toString(data[i]))));
-            // >=
             assertNull("must NOT find the range pattern", cut.findPattern(Range.greaterThanOrEqualTo(Double.toString(data[i]))));
         }
 
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
-                // open/open range
                 assertNull("must NOT find the range pattern", cut.findPattern(Range.between(Double.toString(data[i]), true, Double.toString(data[j]), true)));
-                // open/closed range
                 assertNull("must NOT find the range pattern", cut.findPattern(Range.between(Double.toString(data[i]), true, Double.toString(data[j]), false)));
             }
         }
 
         for (int i = 0; i < (data.length - 2); i++) {
             for (int j = i + 2; j < data.length; j++) {
-                // overlap range
                 assertNull("must NOT find the range pattern", cut.findPattern(Range.between(Double.toString(data[i]), true, Double.toString(data[j]), true)));
             }
         }
 
-        // other pattern
         cut.addPattern(Patterns.exactMatch("test"));
         cut.addPattern(Patterns.prefixMatch("test"));
         cut.addPattern(Patterns.anythingButMatch("test"));
@@ -812,7 +789,6 @@ public class ByteMachineTest {
 
         String[] copiedValues = values.clone();
         for (int t = 50; t > 0; t--) {
-            //add them in random order, it should work
             randomizeArray(copiedValues);
             for (int i = values.length - 1; i >= 0; i--) {
                 cut.addPattern(Patterns.exactMatch(copiedValues[i]));
@@ -827,16 +803,12 @@ public class ByteMachineTest {
             assertTrue(cut.isEmpty());
         }
 
-        // test exactly match and prefix together
         for (int t = 50; t > 0; t--) {
-            //add them in random order, it should work
             randomizeArray(copiedValues);
-            // add them in ordering, both exactly match and prefix match
             for (String value : copiedValues) {
                 cut.addPattern(Patterns.exactMatch(value));
             }
             randomizeArray(copiedValues);
-            // add them in ordering, both exactly match and prefix match
             for (String value : copiedValues) {
                 cut.addPattern(Patterns.prefixMatch(value));
             }
@@ -855,7 +827,7 @@ public class ByteMachineTest {
     }
 
     private static void randomizeArray(String[] array){
-        Random rgen = new Random();  // Random number generator
+        Random rgen = new Random();
         for (int i=0; i<array.length; i++) {
             int randomPosition = rgen.nextInt(array.length);
             String temp = array[i];
@@ -1725,7 +1697,6 @@ public class ByteMachineTest {
     public void testWildcardEscapedAsterisk() {
         String[] noMatches = new String[] { "helo", "hello" };
         testPatternPermutations(noMatches,
-                // Only one backslash in the actual string. Need to escape the backslash for Java compiler.
                 new PatternMatch(Patterns.wildcardMatch("hel\\*o"),
                         "hel*o")
         );
@@ -1735,7 +1706,6 @@ public class ByteMachineTest {
     public void testWildcardEscapedAsteriskFollowedByWildcard() {
         String[] noMatches = new String[] { "heo", "helo", "hello", "he*l" };
         testPatternPermutations(noMatches,
-                // Only one backslash in the actual string. Need to escape the backslash for Java compiler.
                 new PatternMatch(Patterns.wildcardMatch("he\\**o"),
                         "he*o", "he*llo", "he*hello")
         );
@@ -1745,7 +1715,6 @@ public class ByteMachineTest {
     public void testWildcardEscapedBackslash() {
         String[] noMatches = new String[] { "hello", "he\\\\llo" };
         testPatternPermutations(noMatches,
-                // Only two backslashes in the actual string. Need to escape the backslashes for Java compiler.
                 new PatternMatch(Patterns.wildcardMatch("he\\\\llo"),
                         "he\\llo")
         );
@@ -1755,7 +1724,6 @@ public class ByteMachineTest {
     public void testWildcardEscapedBackslashFollowedByEscapedAsterisk() {
         String[] noMatches = new String[] { "hello", "he\\\\llo", "he\\llo", "he\\xxllo" };
         testPatternPermutations(noMatches,
-                // Only three backslashes in the actual string. Need to escape the backslashes for Java compiler.
                 new PatternMatch(Patterns.wildcardMatch("he\\\\\\*llo"),
                         "he\\*llo")
         );
@@ -1765,7 +1733,6 @@ public class ByteMachineTest {
     public void testWildcardEscapedBackslashFollowedByWildcard() {
         String[] noMatches = new String[] { "hello", "he\\ll" };
         testPatternPermutations(noMatches,
-                // Only two backslashes in the actual string. Need to escape the backslashes for Java compiler.
                 new PatternMatch(Patterns.wildcardMatch("he\\\\*llo"),
                         "he\\llo", "he\\*llo", "he\\\\llo", "he\\\\\\llo", "he\\xxllo")
         );
@@ -1785,7 +1752,6 @@ public class ByteMachineTest {
     public void testWildcardSingleBackslashAllowedByExactMatch() {
         String[] noMatches = new String[] { "hello", "he\\\\llo" };
         testPatternPermutations(noMatches,
-                // Only one backslash in the actual string. Need to escape the backslash for Java compiler.
                 new PatternMatch(Patterns.exactMatch("he\\llo"),
                         "he\\llo")
         );
@@ -2625,7 +2591,6 @@ public class ByteMachineTest {
 
     @Test
     public void testWildcardMultipleWildcardPatterns1() {
-        // Considering the following as potential matches: "hello", "hxxllo", "xhello", "xxhello", "hellox", "helloxx", "hellxo", "hellxxo", "", "helxlo", "kaboom"
         String[] noMatches = new String[] { "", "helxlo", "kaboom" };
         testPatternPermutations(noMatches,
                 new PatternMatch(Patterns.wildcardMatch("h*llo"),
@@ -2641,7 +2606,6 @@ public class ByteMachineTest {
 
     @Test
     public void testWildcardMultipleWildcardPatterns2() {
-        // Considering the following as potential matches: "hello", "hellox", "hxllo", "hxlxo", "xlo", "", "hell", "hellx", "xell", "xellox"
         String[] noMatches = new String[] { "", "hell", "hellx", "xell", "xellox" };
         testPatternPermutations(noMatches,
                 new PatternMatch(Patterns.wildcardMatch("hello*"),
@@ -2657,7 +2621,6 @@ public class ByteMachineTest {
 
     @Test
     public void testWildcardMultipleMixedPatterns() {
-        // Considering the following as potential matches: "", "x", "hello", "xhello", "helo", "helxo", "hellox", "", "x", "xello"
         String[] noMatches = new String[] { "", "x", "xello" };
         testPatternPermutations(noMatches,
                 new PatternMatch(Patterns.wildcardMatch("*hello"),
@@ -2766,14 +2729,12 @@ public class ByteMachineTest {
         System.out.println("USE ME TO REPRODUCE - ByteMachineTest.testPatternPermutations seeding with " + seed);
         Random r = new Random(seed);
         ByteMachine cut = new ByteMachine();
-        // Tracks addition and removes across these patterns.
         Match[] matchValues = Stream.of(patternMatches)
                                         .map(patternMatch -> patternMatch.matches)
                                         .flatMap(set -> set.stream())
                                         .distinct()
                                         .map(string -> new Match(string))
                                         .collect(Collectors.toList()).toArray(new Match[0]);
-        // Tracks any unintentional matches for above patterns.
         final Match[] noMatchValues = Stream.of(noMatches)
                 .map(string -> new Match(string))
                 .collect(Collectors.toList())
@@ -2784,9 +2745,6 @@ public class ByteMachineTest {
 
 
         for (PatternMatch[] additionPermutation : permutations) {
-            // Magic number alert: For 5 or less patterns, it is reasonable to test all deletion permutations for each
-            // addition permutation. But for 6 or more patterns, the runtime becomes ridiculous, so we will settle for
-            // choosing a random deletion permutation for each addition permutation.
             if (patternMatches.length <= 5) {
                 for (PatternMatch[] deletionPermutation : permutations) {
                     testPatternPermutation(cut, additionPermutation, deletionPermutation, matches);
