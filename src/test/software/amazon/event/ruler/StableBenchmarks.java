@@ -7,11 +7,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -56,7 +58,7 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  * <p>Gated off by default. Flip it on with {@code -Druler.perf.run=true}:
  *
  * <pre>
- *   # Full run, all 15 rule types, default 3 warmup + 5 measure
+ *   # Full run, all rule types, default 3 warmup + 5 measure
  *   mvn test -Dtest=StableBenchmarks -Druler.perf.run=true
  *
  *   # Tighter error bars (slower, ~6 min)
@@ -113,14 +115,31 @@ import static software.amazon.event.ruler.Benchmarks.readCityLots2;
  *
  * <h2>Scope</h2>
  *
- * <p>Covers the same fourteen rule types as
- * {@link Benchmarks#CL2Benchmark}, plus {@code MULTI_BYTE_WILDCARD_EIC}: one
+ * <p>Covers the citylots2 rule types of {@link Benchmarks#CL2Benchmark}
+ * (not its combined rule sets), plus {@code MULTI_BYTE_WILDCARD_EIC}: one
  * {@code "*é"} wildcard rule and 2,000 {@code "éx<k>"} equals-ignore-case
  * rules in one machine on one field, scanned with synthetic events. No
  * citylots2 rule bank puts a wildcard rule and equals-ignore-case rules in the
- * same machine. Not a replacement for the JMH benchmarks in
- * {@code jmh/} — those are the right tool for publication numbers. This is
- * the right tool for <em>"did my change regress anything?"</em> during CR.
+ * same machine. Also {@code PREFIX_EIC_THEN_EXACT}: for each of 2,000 values
+ * {@code "<kkkk>x"}, a prefix equals-ignore-case rule and then an exact rule on
+ * the same value, in one machine on one field, scanned with synthetic events
+ * that match both rules. There the exact rule continues past the byte that
+ * holds the ignore-case match of {@code x} and {@code X}. Also
+ * {@code DELETE_OF_PART} and {@code DELETE_OF_PART_THEN_ADD}: 2,000 rules of
+ * two fields with two values each. One combination is deleted from each rule,
+ * which leaves the rule name two sub-rules, and in the second set each rule is
+ * then added again whole. Both scan events that match the combinations that
+ * the delete leaves. Before the scan, both read the combination that the
+ * delete names: no rule matches it after the delete, and its rule matches it
+ * after the rule is added again. No other rule set deletes a rule. Also
+ * {@code VALUE_ON_SHORTCUT_BYTE}: on one field, for each digit {@code d} from
+ * 1 to 9 a number of twenty digits that starts with {@code d}, then one
+ * numeric range, then for each digit an address block whose path starts with
+ * {@code d}, and then the number {@code d}. It scans the nine numbers and an
+ * address of each block. Not
+ * a replacement for the JMH benchmarks in {@code jmh/} — those are the right tool for
+ * publication numbers. This is the right tool for <em>"did my change regress
+ * anything?"</em> during CR.
  */
 public class StableBenchmarks {
 
@@ -151,11 +170,29 @@ public class StableBenchmarks {
     private static final int[] ANYTHING_BUT_WILDCARD_MATCHES = { 212578, 212355, 213025, 210528, 213067 };
     private static final int[] COMPLEX_ARRAYS_MATCHES = { 218, 1, 149446, 64368, 127485 };
 
-    private static final int MULTI_BYTE_EIC_RULE_COUNT = 2000;
-    private static final int MULTI_BYTE_EVENT_REPEATS = 50;
+    private static final int SYNTHETIC_VALUE_COUNT = 2000;
+    private static final int SYNTHETIC_EVENT_REPEATS = 50;
     private static final String[] MULTI_BYTE_WILDCARD_EIC_RULES = multiByteWildcardEicRules();
     private static final int[] MULTI_BYTE_WILDCARD_EIC_MATCHES = multiByteWildcardEicMatches();
     private static final List<String> MULTI_BYTE_WILDCARD_EIC_EVENTS = multiByteWildcardEicEvents();
+
+    private static final String[] PREFIX_EIC_THEN_EXACT_RULES = prefixEicThenExactRules();
+    private static final int[] PREFIX_EIC_THEN_EXACT_MATCHES = prefixEicThenExactMatches();
+    private static final List<String> PREFIX_EIC_THEN_EXACT_EVENTS = prefixEicThenExactEvents();
+
+    private static final String[] DELETE_OF_PART_RULES = deleteOfPartRules();
+    private static final int[] DELETE_OF_PART_MATCHES = deleteOfPartMatches();
+    private static final List<String> DELETE_OF_PART_EVENTS = deleteOfPartEvents();
+
+    private static final int VALUE_ON_SHORTCUT_BYTE_REPEATS = 5000;
+    private static final String[] VALUE_ON_SHORTCUT_BYTE_RULES = valueOnShortcutByteRules();
+    private static final int[] VALUE_ON_SHORTCUT_BYTE_MATCHES = valueOnShortcutByteMatches();
+    private static final List<String> VALUE_ON_SHORTCUT_BYTE_EVENTS = valueOnShortcutByteEvents();
+
+    /** What a rule set does to its machine after its rules are added and before the scan is timed. */
+    private interface AfterAdds {
+        void apply(Machine machine) throws Exception;
+    }
 
     private final List<String> citylots2 = new ArrayList<>();
 
@@ -213,6 +250,18 @@ public class StableBenchmarks {
         maybeRun("MULTI_BYTE_WILDCARD_EIC",
                 MULTI_BYTE_WILDCARD_EIC_RULES, MULTI_BYTE_WILDCARD_EIC_MATCHES,
                 MULTI_BYTE_WILDCARD_EIC_EVENTS, only, warmup, measure, verbose);
+        maybeRun("PREFIX_EIC_THEN_EXACT",
+                PREFIX_EIC_THEN_EXACT_RULES, PREFIX_EIC_THEN_EXACT_MATCHES,
+                PREFIX_EIC_THEN_EXACT_EVENTS, only, warmup, measure, verbose);
+        maybeRun("DELETE_OF_PART",
+                DELETE_OF_PART_RULES, DELETE_OF_PART_MATCHES, DELETE_OF_PART_EVENTS,
+                StableBenchmarks::deletePartOfEachRule, only, warmup, measure, verbose);
+        maybeRun("DELETE_OF_PART_THEN_ADD",
+                DELETE_OF_PART_RULES, DELETE_OF_PART_MATCHES, DELETE_OF_PART_EVENTS,
+                StableBenchmarks::deletePartOfEachRuleAndAddItAgain, only, warmup, measure, verbose);
+        maybeRun("VALUE_ON_SHORTCUT_BYTE",
+                VALUE_ON_SHORTCUT_BYTE_RULES, VALUE_ON_SHORTCUT_BYTE_MATCHES,
+                VALUE_ON_SHORTCUT_BYTE_EVENTS, only, warmup, measure, verbose);
 
         maybeWriteCsv();
     }
@@ -223,7 +272,7 @@ public class StableBenchmarks {
         System.out.println("========== StableBenchmarks ==========");
         System.out.printf(Locale.ROOT, "  warmup  passes : %d%n", warmup);
         System.out.printf(Locale.ROOT, "  measure passes : %d%n", measure);
-        System.out.printf(Locale.ROOT, "  events         : %d%n", citylots2.size());
+        System.out.printf(Locale.ROOT, "  events         : %d (citylots2)%n", citylots2.size());
         System.out.printf(Locale.ROOT, "  verbose        : %s%n", verbose);
         System.out.printf(Locale.ROOT, "  only filter    : %s%n", only == null ? "(all)" : only);
         System.out.println("  --- environment ---");
@@ -257,19 +306,27 @@ public class StableBenchmarks {
                           List<String> only, int warmupPasses, int measurePasses,
                           boolean verbose)
             throws Exception {
+        maybeRun(label, rules, expectedMatches, events, machine -> { }, only, warmupPasses, measurePasses,
+                verbose);
+    }
+
+    private void maybeRun(String label, String[] rules, int[] expectedMatches, List<String> events,
+                          AfterAdds afterAdds, List<String> only, int warmupPasses, int measurePasses,
+                          boolean verbose)
+            throws Exception {
         if (only != null && !matchesOnlyFilter(label, only)) {
             return;
         }
-        runRuleType(label, rules, expectedMatches, events, warmupPasses, measurePasses, verbose);
+        runRuleType(label, rules, expectedMatches, events, afterAdds, warmupPasses, measurePasses, verbose);
     }
 
     private void runRuleType(String label, String[] rules, int[] expectedMatches, List<String> events,
-                             int warmupPasses, int measurePasses, boolean verbose)
+                             AfterAdds afterAdds, int warmupPasses, int measurePasses, boolean verbose)
             throws Exception {
         List<Double> samples = new ArrayList<>(measurePasses);
 
         for (int i = 0; i < warmupPasses; i++) {
-            double eps = timeOnePass(rules, expectedMatches, events);
+            double eps = timeOnePass(rules, expectedMatches, events, afterAdds);
             if (verbose) {
                 System.out.printf(Locale.ROOT,
                         "  [%s] warmup %d/%d: %.1f events/sec%n",
@@ -278,7 +335,7 @@ public class StableBenchmarks {
         }
 
         for (int i = 0; i < measurePasses; i++) {
-            double eps = timeOnePass(rules, expectedMatches, events);
+            double eps = timeOnePass(rules, expectedMatches, events, afterAdds);
             samples.add(eps);
             if (verbose) {
                 System.out.printf(Locale.ROOT,
@@ -308,13 +365,14 @@ public class StableBenchmarks {
      * the events. Each pass compiles the rules from scratch, so compile cost
      * is included. Returns events/sec for the scan.
      */
-    private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events)
+    private double timeOnePass(String[] rules, int[] expectedMatches, List<String> events, AfterAdds afterAdds)
             throws Exception {
         Machine machine = new Machine();
         int[] gotCounts = new int[rules.length];
         for (int i = 0; i < rules.length; i++) {
             machine.addRule("r" + i, rules[i]);
         }
+        afterAdds.apply(machine);
 
         long before = System.nanoTime();
         for (String event : events) {
@@ -339,28 +397,150 @@ public class StableBenchmarks {
     }
 
     private static String[] multiByteWildcardEicRules() {
-        String[] rules = new String[MULTI_BYTE_EIC_RULE_COUNT + 1];
+        String[] rules = new String[SYNTHETIC_VALUE_COUNT + 1];
         rules[0] = "{\"a\": [{\"wildcard\": \"*é\"}]}";
-        for (int k = 0; k < MULTI_BYTE_EIC_RULE_COUNT; k++) {
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
             rules[k + 1] = "{\"a\": [{\"equals-ignore-case\": \"éx" + k + "\"}]}";
         }
         return rules;
     }
 
     private static int[] multiByteWildcardEicMatches() {
-        int[] matches = new int[MULTI_BYTE_EIC_RULE_COUNT + 1];
-        for (int k = 0; k < MULTI_BYTE_EIC_RULE_COUNT; k++) {
-            matches[k + 1] = MULTI_BYTE_EVENT_REPEATS;
+        int[] matches = new int[SYNTHETIC_VALUE_COUNT + 1];
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            matches[k + 1] = SYNTHETIC_EVENT_REPEATS;
         }
         return matches;
     }
 
     private static List<String> multiByteWildcardEicEvents() {
-        List<String> events = new ArrayList<>(MULTI_BYTE_EIC_RULE_COUNT * MULTI_BYTE_EVENT_REPEATS);
-        for (int repeat = 0; repeat < MULTI_BYTE_EVENT_REPEATS; repeat++) {
-            for (int k = 0; k < MULTI_BYTE_EIC_RULE_COUNT; k++) {
-                events.add("{\"a\": \"éx" + k + "\"}");
+        return syntheticEvents(k -> "éx" + k);
+    }
+
+    private static List<String> syntheticEvents(IntFunction<String> valueForIndex) {
+        List<String> events = new ArrayList<>(SYNTHETIC_VALUE_COUNT * SYNTHETIC_EVENT_REPEATS);
+        for (int repeat = 0; repeat < SYNTHETIC_EVENT_REPEATS; repeat++) {
+            for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+                events.add("{\"a\": \"" + valueForIndex.apply(k) + "\"}");
             }
+        }
+        return events;
+    }
+
+    private static String prefixEicThenExactValue(int k) {
+        return String.format(Locale.ROOT, "%04dx", k);
+    }
+
+    private static String[] prefixEicThenExactRules() {
+        String[] rules = new String[2 * SYNTHETIC_VALUE_COUNT];
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            String value = prefixEicThenExactValue(k);
+            rules[2 * k] = "{\"a\": [{\"prefix\": {\"equals-ignore-case\": \"" + value + "\"}}]}";
+            rules[2 * k + 1] = "{\"a\": [\"" + value + "\"]}";
+        }
+        return rules;
+    }
+
+    private static int[] prefixEicThenExactMatches() {
+        int[] matches = new int[2 * SYNTHETIC_VALUE_COUNT];
+        Arrays.fill(matches, SYNTHETIC_EVENT_REPEATS);
+        return matches;
+    }
+
+    private static List<String> prefixEicThenExactEvents() {
+        return syntheticEvents(StableBenchmarks::prefixEicThenExactValue);
+    }
+
+    private static String deleteOfPartValue(int k, char last) {
+        return String.format(Locale.ROOT, "%04d%c", k, last);
+    }
+
+    private static String[] deleteOfPartRules() {
+        String[] rules = new String[SYNTHETIC_VALUE_COUNT];
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            rules[k] = "{\"a\": [\"" + deleteOfPartValue(k, 'x') + "\", \"" + deleteOfPartValue(k, 'y')
+                    + "\"], \"b\": [\"1\", \"2\"]}";
+        }
+        return rules;
+    }
+
+    private static void deletePartOfEachRule(Machine machine) throws Exception {
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            machine.deleteRule("r" + k, "{\"a\": [\"" + deleteOfPartValue(k, 'x') + "\"], \"b\": [\"1\"]}");
+        }
+        checkDeletedCombinations(machine, false);
+    }
+
+    private static void deletePartOfEachRuleAndAddItAgain(Machine machine) throws Exception {
+        deletePartOfEachRule(machine);
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            machine.addRule("r" + k, DELETE_OF_PART_RULES[k]);
+        }
+        checkDeletedCombinations(machine, true);
+    }
+
+    // The timed scan has no event of the combination that deletePartOfEachRule names, so this reads it, before
+    // the scan: no rule matches it after the delete, and its rule matches it after the rule is added again.
+    private static void checkDeletedCombinations(Machine machine, boolean isAddedAgain) throws Exception {
+        for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+            List<String> expected = isAddedAgain ? Collections.singletonList("r" + k) : Collections.emptyList();
+            List<String> got = machine.rulesForJSONEvent(
+                    "{\"a\": \"" + deleteOfPartValue(k, 'x') + "\", \"b\": \"1\"}");
+            if (!expected.equals(got)) {
+                throw new AssertionError("deleted combination of rule " + k + ": expected=" + expected
+                        + " got=" + got);
+            }
+        }
+    }
+
+    private static int[] deleteOfPartMatches() {
+        int[] matches = new int[SYNTHETIC_VALUE_COUNT];
+        Arrays.fill(matches, 2 * SYNTHETIC_EVENT_REPEATS);
+        return matches;
+    }
+
+    // Two of the three combinations that the delete leaves each rule: one of the sub-rule that stays, and the one
+    // of the sub-rule that the delete makes.
+    private static List<String> deleteOfPartEvents() {
+        List<String> events = new ArrayList<>(2 * SYNTHETIC_VALUE_COUNT * SYNTHETIC_EVENT_REPEATS);
+        for (int repeat = 0; repeat < SYNTHETIC_EVENT_REPEATS; repeat++) {
+            for (int k = 0; k < SYNTHETIC_VALUE_COUNT; k++) {
+                events.add("{\"a\": \"" + deleteOfPartValue(k, 'y') + "\", \"b\": \"1\"}");
+                events.add("{\"a\": \"" + deleteOfPartValue(k, 'x') + "\", \"b\": \"2\"}");
+            }
+        }
+        return events;
+    }
+
+    // The rules in the order of their adds: the long numbers, the numeric range, the blocks, the numbers of one digit.
+    private static String[] valueOnShortcutByteRules() {
+        String[] rules = new String[28];
+        for (int d = 1; d <= 9; d++) {
+            rules[d - 1] = "{\"a\": [" + d + "1234567890123456789]}";
+            rules[9 + d] = "{\"a\": [{\"cidr\": \"" + (16 * d) + ".0.0.0/4\"}]}";
+            rules[18 + d] = "{\"a\": [" + d + "]}";
+        }
+        rules[9] = "{\"a\": [{\"numeric\": [\"<\", 10]}]}";
+        return rules;
+    }
+
+    // No event has a long number. The range matches the nine numbers, and each block and number its own event.
+    private static int[] valueOnShortcutByteMatches() {
+        int[] matches = new int[28];
+        Arrays.fill(matches, 9, 28, VALUE_ON_SHORTCUT_BYTE_REPEATS);
+        matches[9] = 9 * VALUE_ON_SHORTCUT_BYTE_REPEATS;
+        return matches;
+    }
+
+    private static List<String> valueOnShortcutByteEvents() {
+        List<String> texts = new ArrayList<>(18);
+        for (int d = 1; d <= 9; d++) {
+            texts.add("{\"a\": " + d + "}");
+            texts.add("{\"a\": \"" + (16 * d + 5) + ".1.2.3\"}");
+        }
+        List<String> events = new ArrayList<>(texts.size() * VALUE_ON_SHORTCUT_BYTE_REPEATS);
+        for (int repeat = 0; repeat < VALUE_ON_SHORTCUT_BYTE_REPEATS; repeat++) {
+            events.addAll(texts);
         }
         return events;
     }

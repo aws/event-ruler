@@ -22,8 +22,10 @@ class SetOperations {
 
     public static <T, R> void intersection(final Set<T> set1, final Set<T> set2, final Set<R> addTo,
                                            final Function<T, R> transform) {
-        Set<T> smaller = set1.size() <= set2.size() ? set1 : set2;
-        Set<T> larger = set1.size() <= set2.size() ? set2 : set1;
+        // The sizes are compared once: a set that another thread changes can have another size at a second read.
+        final boolean isFirstSmaller = set1.size() <= set2.size();
+        Set<T> smaller = isFirstSmaller ? set1 : set2;
+        Set<T> larger = isFirstSmaller ? set2 : set1;
         for (T element : smaller) {
             if (larger.contains(element)) {
                 addTo.add(transform.apply(element));

@@ -12,7 +12,8 @@ import java.util.Set;
 // we just use the first next byte which is not existing path, and use it to create the shortcut transition to link to the match directly.
 // For example, if we have value "abcdfg", current way is "a"->"b"->"c"->"d"->"e"->"f"->"g"->match0
 // while, with the shortcut transition, it is just "a"-> match0("abcdef").
-// the shortcut transition to proxy to a match directly and will do the adjustment whenever adding new transitions.
+// the shortcut transition to proxy to a match directly and will do the adjustment when adding new transitions, but
+// for the case of note 2.
 // The definition of shortcut transition is a transition which transits to a exact match only by extending a next byte
 // which doesn't exist in current byte state path. e.g. if we add value "abcdefg", "a" is the first byte in current path
 // which isn't existing yet, so, we put the shortcut transition on state of "a" and it points to match "abcdefg" directly.
@@ -33,9 +34,10 @@ import java.util.Set;
 // as you see, during the whole change, we didn't change any existing data from "a" to "c", every change is newly built stuff,
 // we update existing path only once new proposal is ready.
 // Note:
-// 1) the adjustment will ensure the shortcut transition will be always at the tail position in the traverse path.
-// 2) the byte which has the shortcut transition must be always the next byte in the match which doesn't exist in existing
-//    byte path.
+// 1) a shortcut transition has no next state: the path of its value ends at it.
+// 2) another rule's transition can share the shortcut's byte, and one byte of a state holds at most one shortcut.
+//    A shortcut on a byte that holds a next state with a determinate prefix stays as it is when a value is added
+//    on that byte.
 // 3) shortcut Transition will only work for exactly match and should only have one match in one shortcut transition.
 public class ShortcutTransition extends SingleByteTransition {
 

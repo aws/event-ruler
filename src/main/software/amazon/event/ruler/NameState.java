@@ -1,5 +1,6 @@
 package software.amazon.event.ruler;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -24,13 +25,9 @@ class NameState {
     // Only used when Configuration is set for additionalNameStateReuse.
     private final Map<String, NameState> keyToNextNameState = new ConcurrentHashMap<>();
 
-    private final Map<Patterns, Set<Object>> patternToRules = new ConcurrentHashMap<>();
-
     private final Map<Patterns, Set<SubRuleContext>> patternToTerminalSubRuleIds = new ConcurrentHashMap<>();
 
     private final Map<Patterns, Set<SubRuleContext>> patternToNonTerminalSubRuleIds = new ConcurrentHashMap<>();
-
-    private final Map<SubRuleContext, Integer> subRuleIdToCount = new ConcurrentHashMap<>();
 
     ByteMachine getTransitionOn(final String token) {
         return valueTransitions.get(token);
@@ -98,41 +95,66 @@ class NameState {
         return patternToNonTerminalSubRuleIds.get(pattern);
     }
 
+    Set<SubRuleContext> getSubRuleIdsForPattern(final Patterns pattern, final boolean isTerminal) {
+        return isTerminal ? getTerminalSubRuleIdsForPattern(pattern) : getNonTerminalSubRuleIdsForPattern(pattern);
+    }
+
     /**
      * Delete a sub-rule to indicate that it no longer transitions to this NameState using the provided pattern.
      *
-     * @param rule The rule, which may have multiple sub-rules.
      * @param subRuleId The ID of the sub-rule.
      * @param pattern The pattern used by the sub-rule to transition to this NameState.
      * @param isTerminal True indicates that the sub-rule is using pattern to match on the final event field.
      * @return True if and only if the sub-rule was found and deleted.
      */
-    boolean deleteSubRule(final Object rule, final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        deleteFromPatternToSetMap(patternToRules, pattern, rule);
-        Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
-        boolean deleted = deleteFromPatternToSetMap(patternToSubRules, pattern, subRuleId);
-        if (deleted) {
-            Integer count = subRuleIdToCount.get(subRuleId);
-            if (count == 1) {
-                subRuleIdToCount.remove(subRuleId);
-            } else {
-                subRuleIdToCount.put(subRuleId, count - 1);
-            }
+    boolean deleteSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
+        final Map<Patterns, Set<SubRuleContext>> patternToSubRuleIds = getPatternToSubRuleIds(isTerminal);
+        final Set<SubRuleContext> subRuleIdsOfPattern = patternToSubRuleIds.get(pattern);
+        if (subRuleIdsOfPattern == null) {
+            return false;
         }
-        return deleted;
+        final boolean isDeleted = subRuleIdsOfPattern.remove(subRuleId);
+        if (subRuleIdsOfPattern.isEmpty()) {
+            patternToSubRuleIds.remove(pattern);
+        }
+        return isDeleted;
     }
 
-    private static boolean deleteFromPatternToSetMap(final Map<Patterns, ?> map, final Patterns pattern,
-                                                     final Object setElement) {
-        boolean deleted = false;
-        Set<?> set = (Set<?>) map.get(pattern);
-        if (set != null) {
-            deleted = set.remove(setElement);
-            if (set.isEmpty()) {
-                map.remove(pattern);
+    /**
+     * Delete sub-rules as deleteSubRule does, without changing the set of the sub-rules that use the provided
+     * pattern, so that a concurrent match never reads the set in the middle of the change: a copy of the set without
+     * the sub-rules takes its place, or nothing does when the set has no other sub-rule.
+     *
+     * @param subRuleIds The IDs of the sub-rules.
+     * @param pattern The pattern used by the sub-rules to transition to this NameState.
+     * @param isTerminal True indicates that the sub-rules are using pattern to match on the final event field.
+     * @return True if and only if one of the sub-rules was found and deleted.
+     */
+    boolean deleteSubRulesFromCopyOfSet(final Collection<SubRuleContext> subRuleIds, final Patterns pattern,
+                                        final boolean isTerminal) {
+        final Map<Patterns, Set<SubRuleContext>> patternToSubRuleIds = getPatternToSubRuleIds(isTerminal);
+        final Set<SubRuleContext> subRuleIdsOfPattern = patternToSubRuleIds.get(pattern);
+        if (subRuleIdsOfPattern == null) {
+            return false;
+        }
+        Set<SubRuleContext> copy = null;
+        for (final SubRuleContext subRuleId : subRuleIds) {
+            if (subRuleIdsOfPattern.contains(subRuleId)) {
+                if (copy == null) {
+                    copy = new HashSet<>(subRuleIdsOfPattern);
+                }
+                copy.remove(subRuleId);
             }
         }
-        return deleted;
+        if (copy == null) {
+            return false;
+        }
+        if (copy.isEmpty()) {
+            patternToSubRuleIds.remove(pattern);
+        } else {
+            patternToSubRuleIds.put(pattern, copy);
+        }
+        return true;
     }
 
     void removeTransition(String name) {
@@ -150,39 +172,44 @@ class NameState {
     boolean isEmpty() {
         return  valueTransitions.isEmpty() &&
                 mustNotExistMatchers.isEmpty() &&
-                patternToRules.isEmpty() &&
                 patternToTerminalSubRuleIds.isEmpty() &&
-                patternToNonTerminalSubRuleIds.isEmpty() &&
-                subRuleIdToCount.isEmpty();
+                patternToNonTerminalSubRuleIds.isEmpty();
     }
 
     /**
      * Add a sub-rule to indicate that it transitions to this NameState using the provided pattern.
      *
-     * @param rule The rule, which may have multiple sub-rules.
      * @param subRuleId The ID of the sub-rule.
      * @param pattern The pattern used by the sub-rule to transition to this NameState.
      * @param isTerminal True indicates that the sub-rule is using pattern to match on the final event field.
      */
-    void addSubRule(final Object rule, final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
-        addToPatternToSetMap(patternToRules, pattern, rule);
-        Map<Patterns, ?> patternToSubRules = isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
-        if (addToPatternToSetMap(patternToSubRules, pattern, subRuleId)) {
-            subRuleIdToCount.compute(subRuleId, (k, count) -> count == null ? 1 : count + 1);
+    void addSubRule(final SubRuleContext subRuleId, final Patterns pattern, final boolean isTerminal) {
+        getPatternToSubRuleIds(isTerminal).computeIfAbsent(pattern, k -> new HashSet<>()).add(subRuleId);
+    }
+
+    /**
+     * Add sub-rules as addSubRule does, without changing the set of the sub-rules that use the provided pattern: a
+     * copy of the set with the sub-rules takes its place, so that a concurrent match never reads the set in the
+     * middle of the change.
+     *
+     * @param subRuleIds The IDs of the sub-rules.
+     * @param pattern The pattern used by the sub-rules to transition to this NameState.
+     * @param isTerminal True indicates that the sub-rules are using pattern to match on the final event field.
+     */
+    void addSubRulesToCopyOfSet(final Collection<SubRuleContext> subRuleIds, final Patterns pattern,
+                                final boolean isTerminal) {
+        final Map<Patterns, Set<SubRuleContext>> patternToSubRuleIds = getPatternToSubRuleIds(isTerminal);
+        final Set<SubRuleContext> subRuleIdsOfPattern = patternToSubRuleIds.get(pattern);
+        if (subRuleIdsOfPattern == null || !subRuleIdsOfPattern.containsAll(subRuleIds)) {
+            final Set<SubRuleContext> copy =
+                    subRuleIdsOfPattern == null ? new HashSet<>() : new HashSet<>(subRuleIdsOfPattern);
+            copy.addAll(subRuleIds);
+            patternToSubRuleIds.put(pattern, copy);
         }
     }
 
-    private static boolean addToPatternToSetMap(final Map<Patterns, ?> map, final Patterns pattern,
-                                                final Object setElement) {
-        if (!map.containsKey(pattern)) {
-            ((Map<Patterns, Set>) map).put(pattern, new HashSet<>());
-        }
-        return ((Set) map.get(pattern)).add(setElement);
-    }
-
-    boolean containsRule(final Object rule, final Patterns pattern) {
-        Set<Object> rules = patternToRules.get(pattern);
-        return rules != null && rules.contains(rule);
+    private Map<Patterns, Set<SubRuleContext>> getPatternToSubRuleIds(final boolean isTerminal) {
+        return isTerminal ? patternToTerminalSubRuleIds : patternToNonTerminalSubRuleIds;
     }
 
     void addTransition(final String key, final ByteMachine to) {
@@ -324,10 +351,8 @@ class NameState {
                 "valueTransitions=" + valueTransitions +
                 ", mustNotExistMatchers=" + mustNotExistMatchers +
                 ", keyToNextNameState=" + keyToNextNameState +
-                ", patternToRules=" + patternToRules +
                 ", patternToTerminalSubRuleIds=" + patternToTerminalSubRuleIds +
                 ", patternToNonTerminalSubRuleIds=" + patternToNonTerminalSubRuleIds +
-                ", subRuleIdToCount=" + subRuleIdToCount +
                 '}';
     }
 }

@@ -10,7 +10,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -20,7 +19,6 @@ import javax.annotation.Nonnull;
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JsonNode;
 
-import static software.amazon.event.ruler.SetOperations.intersection;
 
 /**
  *  Represents a state machine used to match name/value patterns to rules.
@@ -29,9 +27,8 @@ import static software.amazon.event.ruler.SetOperations.intersection;
  *  addRule/deleteRule.
  *  ConcurrentHashMap and ConcurrentSkipListSet are used so that writer and readers can be in tables
  *  simultaneously. So all changes the writer made could be synced to and viable by all readers (in other threads).
- *  Though it may  generate a half-built rule to rulesForEvent() e.g. when a long rule is adding and
- *  in the middle of adding, some event is coming to query machine, it won't generate side impact with rulesForEvent
- *  because each step of routing will check next State and transition map before moving forward.
+ *  A match that runs while addRule or deleteRule changes the machine can see a partly applied change, e.g. a
+ *  half-built rule. A match that starts after the call returns sees the result.
  *
  *  T is a type representing a Rule name, it should be an immutable class.
  */
@@ -55,6 +52,11 @@ public class GenericMachine<T> {
     private final Map<String, Integer> fieldStepsUsedRefCount = new ConcurrentHashMap<>();
 
     private final SubRuleContext.Generator subRuleContextGenerator = new SubRuleContext.Generator();
+
+    /**
+     * Adds and deletes the sub-rules of this machine.
+     */
+    private final SubRuleUpdater subRuleUpdater = new SubRuleUpdater(startState, subRuleContextGenerator);
 
     @Deprecated
     public GenericMachine() {
@@ -142,6 +144,10 @@ public class GenericMachine<T> {
         return startState;
     }
 
+    final SubRuleContext.Generator getSubRuleContextGenerator() {
+        return subRuleContextGenerator;
+    }
+
     boolean isFieldStepUsed(final String stepName) {
         if (fieldStepsUsedRefCount.get(stepName) != null) {
             return true;
@@ -174,6 +180,7 @@ public class GenericMachine<T> {
      *
      * @param name name of the rule
      * @param namevals names and values which make up the rule
+     * @throws IllegalArgumentException if the value list of a field is empty
      */
     public void addRule(final T name, final Map<String, List<String>> namevals) {
         final Map<String, List<Patterns>> patternMap = new HashMap<>();
@@ -191,15 +198,17 @@ public class GenericMachine<T> {
      *
      * @param name name of the rule
      * @param namevals names and values which make up the rule
+     * @throws IllegalArgumentException if the pattern list of a field is empty
      */
     public void addPatternRule(final T name, final Map<String, List<Patterns>> namevals) {
-
-        if (namevals.size() > MAXIMUM_RULE_SIZE) {
-            throw new RuntimeException("Size of rule '" + name + "' exceeds max value of " + MAXIMUM_RULE_SIZE);
-        }
+        checkRuleSize(name, namevals);
 
         Map<String, List<Patterns>> namePatterns = new HashMap<>();
         for (final Map.Entry<String, List<Patterns>> nameVal : namevals.entrySet()) {
+            if (nameVal.getValue().isEmpty()) {
+                throw new IllegalArgumentException("Rule '" + name + "' has an empty pattern list for field '"
+                        + nameVal.getKey() + "'");
+            }
             namePatterns.put(nameVal.getKey(), nameVal.getValue().stream().map(p -> (Patterns)(p.clone())).
                     collect(Collectors.toList()));
         }
@@ -211,44 +220,42 @@ public class GenericMachine<T> {
         }
     }
 
+    private static void checkRuleSize(final Object name, final Map<String, List<Patterns>> namevals) {
+        if (namevals.size() > MAXIMUM_RULE_SIZE) {
+            throw new RuntimeException("Size of rule '" + name + "' exceeds max value of " + MAXIMUM_RULE_SIZE);
+        }
+    }
+
     /**
-     * Delete rule from the machine.  The rule is a set of name/values.
-     * "synchronized" here is to ensure that only one thread is updating the machine at any point in time.
+     * Delete value combinations from a rule name. Only one thread changes the machine at a time.
      * This method relies on the caller not changing the arguments while it is executing.
-     * As with addRule, multiple name/val patterns attached to a rule name may be removed all at once or
-     *  one by one.
-     * Machine will only remove a rule which both matches the name/vals and the provided rule name:
-     *  - if name/vals provided have not reached any rules, return;
-     *  - if name/vals provided have reached any rules, only rule which matched the input rule name will be removed.
-     *
-     * Note: this API will only probe rule which is able to be approached by input namevalues,
-     *  it doesn't remove all rules associated with rule name unless the input rule expression have covered all rules
-     *  associated with rule name. For example:
-     *  r1 {a, [1,2]} was added into machine, you could call deleteRule with r1 {a, [1]}, machine in this case will
-     *  delete r1 {a, [1]} only, so event like a=1 will not match r1 any more.
-     *  if caller calls deleteRule again with input r1 {a, [2]}, machine will remove another rule of r1.
-     *  The eventual result will be same as one time deleteRule call with r1 {a, [1,2]}.
-     *  So, caller is expected to save its rule expression if want to entirely remove the rule unless deliberately
-     *  want to remove partial rule from rule name.
-     *  Values within a key are order-independent; values that reach no rule are skipped while later values are
-     *  still considered.
+     * A rule name holds a set of value combinations: each sub-rule that addPatternRule added holds every combination
+     *  of one pattern per field. This method removes the combinations of namevals from each sub-rule of the name
+     *  that has the same fields, also when another add of the same name holds them. The other combinations stay.
+     *  For example, after r1 {a, [1,2]}, a delete of r1 {a, [1]} leaves r1 {a, [2]}. A delete that names no
+     *  combination of the name, for example a delete that is done again, changes nothing.
      *
      * @param name name of the rule
      * @param namevals names and values which make up the rule
      */
     public void deletePatternRule(final T name, final Map<String, List<Patterns>> namevals) {
-        if (namevals.size() > MAXIMUM_RULE_SIZE) {
-            throw new RuntimeException("Size of rule '" + name + "' exceeds max value of " + MAXIMUM_RULE_SIZE);
-        }
+        checkRuleSize(name, namevals);
         final List<String> keys = new ArrayList<>(namevals.keySet());
         Collections.sort(keys);
         synchronized(this) {
-            final List<String> deletedKeys =  new ArrayList<>();
-            final Set<SubRuleContext> candidateSubRuleIds = new HashSet<>();
-            deleteStep(getStartState(), keys, 0, namevals, name, deletedKeys, candidateSubRuleIds);
-            checkAndDeleteUsedFields(deletedKeys);
+            checkAndDeleteUsedFields(subRuleUpdater.deleteCombinations(name, keys, namevals));
         }
+    }
 
+    // The size of every alternative is checked before one is deleted, so that a delete that is refused for its size
+    // deletes nothing. Each alternative then goes through deletePatternRule(), which a subclass may override.
+    private void deletePatternRules(final T name, final List<Map<String, List<Patterns>>> subRules) {
+        for (final Map<String, List<Patterns>> namevals : subRules) {
+            checkRuleSize(name, namevals);
+        }
+        for (final Map<String, List<Patterns>> namevals : subRules) {
+            deletePatternRule(name, namevals);
+        }
     }
 
     public void deleteRule(final T name, final Map<String, List<String>> namevals) {
@@ -260,117 +267,17 @@ public class GenericMachine<T> {
         deletePatternRule(name, patternMap);
     }
 
-    private Set<SubRuleContext> deleteStep(final NameState state,
-                                   final List<String> keys,
-                                   final int keyIndex,
-                                   final Map<String, List<Patterns>> patterns,
-                                   final T ruleName,
-                                   final List<String> deletedKeys,
-                                   final Set<SubRuleContext> candidateSubRuleIds) {
-
-        final Set<SubRuleContext> deletedSubRuleIds = new HashSet<>();
-        final String key = keys.get(keyIndex);
-        ByteMachine byteMachine = state.getTransitionOn(key);
-        NameMatcher<NameState> nameMatcher = state.getKeyTransitionOn(key);
-
-        if (byteMachine == null && nameMatcher == null) {
-            return deletedSubRuleIds;
+    static Set<NameState> nextNameStates(final NameState state, final String key, final Patterns pattern) {
+        if (isNamePattern(pattern)) {
+            final NameMatcher<NameState> nameMatcher = state.getKeyTransitionOn(key);
+            final NameState nextNameState = nameMatcher == null ? null : nameMatcher.findPattern(pattern);
+            return nextNameState == null ? Collections.emptySet() : Collections.singleton(nextNameState);
         }
-
-        for (Patterns pattern : patterns.get(key)) {
-            Set<NameState> nextNameStates;
-            if (isNamePattern(pattern)) {
-                NameState nextNameState = nameMatcher == null ? null : nameMatcher.findPattern(pattern);
-                nextNameStates = nextNameState == null ? Collections.emptySet()
-                        : Collections.singleton(nextNameState);
-            } else {
-                nextNameStates = byteMachine == null ? Collections.emptySet()
-                        : byteMachine.findAllPatterns(pattern);
-            }
-
-            // Values within a key have OR semantics. Each value/NameState branch starts with the same candidates
-            // inherited from the preceding keys.
-            for (NameState nextNameState : nextNameStates) {
-                final Set<SubRuleContext> branchCandidateSubRuleIds = new HashSet<>(candidateSubRuleIds);
-                deleteStepForNameState(state, key, keyIndex, keys, patterns, ruleName,
-                        deletedKeys, branchCandidateSubRuleIds, pattern, nextNameState, deletedSubRuleIds,
-                        nextNameStates);
-            }
-        }
-
-        return deletedSubRuleIds;
+        final ByteMachine byteMachine = state.getTransitionOn(key);
+        return byteMachine == null ? Collections.emptySet() : byteMachine.findAllPatterns(pattern);
     }
 
-    // Deletes a single pattern via a single NameState. The teardown guard considers all NameStates the pattern can
-    // lead to (nextNameStates), so shared wildcard transitions survive while any other NameState still uses them.
-    private void deleteStepForNameState(final NameState state,
-                                        final String key,
-                                        final int keyIndex,
-                                        final List<String> keys,
-                                        final Map<String, List<Patterns>> patterns,
-                                        final T ruleName,
-                                        final List<String> deletedKeys,
-                                        final Set<SubRuleContext> candidateSubRuleIds,
-                                        final Patterns pattern,
-                                        final NameState nextNameState,
-                                        final Set<SubRuleContext> deletedSubRuleIds,
-                                        final Set<NameState> nextNameStates) {
-        final int nextKeyIndex = keyIndex + 1;
-        boolean isTerminal = nextKeyIndex == keys.size();
-
-        Set<SubRuleContext> nextNameStateSubRuleIds = isTerminal ?
-                nextNameState.getTerminalSubRuleIdsForPattern(pattern) :
-                nextNameState.getNonTerminalSubRuleIdsForPattern(pattern);
-        if (nextNameStateSubRuleIds == null) {
-            return;
-        }
-        // Only the first key initializes candidates. An empty set at a later key means the preceding key
-        // constraints found no matching sub-rule and must not be reset.
-        if (keyIndex == 0) {
-            for (SubRuleContext nextNameStateSubRuleId : nextNameStateSubRuleIds) {
-                if (Objects.equals(ruleName,
-                        nextNameStateSubRuleId.getRuleName())) {
-                    candidateSubRuleIds.add(nextNameStateSubRuleId);
-                }
-            }
-        } else {
-            candidateSubRuleIds.retainAll(nextNameStateSubRuleIds);
-        }
-
-        if (candidateSubRuleIds.isEmpty()) {
-            return;
-        }
-
-        if (isTerminal) {
-            for (SubRuleContext candidateSubRuleId : candidateSubRuleIds) {
-                if (nextNameState.deleteSubRule(
-                        candidateSubRuleId.getRuleName(), candidateSubRuleId,
-                        pattern, true)) {
-                    deletedSubRuleIds.add(candidateSubRuleId);
-                    if (noNameStateContainsPattern(nextNameStates, pattern) &&
-                            deletePattern(state, key, pattern)) {
-                        deletedKeys.add(key);
-                        state.removeNextNameState(key);
-                    }
-                }
-            }
-        } else {
-            deletedSubRuleIds.addAll(deleteStep(nextNameState, keys, nextKeyIndex, patterns, ruleName,
-                    deletedKeys, candidateSubRuleIds));
-
-            for (SubRuleContext deletedSubRuleId : deletedSubRuleIds) {
-                nextNameState.deleteSubRule(deletedSubRuleId.getRuleName(),
-                        deletedSubRuleId, pattern, false);
-            }
-
-            if (noNameStateContainsPattern(nextNameStates, pattern) && deletePattern(state, key, pattern)) {
-                deletedKeys.add(key);
-                state.removeNextNameState(key);
-            }
-        }
-    }
-
-    private boolean noNameStateContainsPattern(final Set<NameState> nameStates, final Patterns pattern) {
+    static boolean noNameStateContainsPattern(final Set<NameState> nameStates, final Patterns pattern) {
         for (NameState nameState : nameStates) {
             if (doesNameStateContainPattern(nameState, pattern)) {
                 return false;
@@ -379,12 +286,12 @@ public class GenericMachine<T> {
         return true;
     }
 
-    private boolean doesNameStateContainPattern(final NameState nameState, final Patterns pattern) {
+    private static boolean doesNameStateContainPattern(final NameState nameState, final Patterns pattern) {
         return nameState.getTerminalPatterns().contains(pattern) ||
                 nameState.getNonTerminalPatterns().contains(pattern);
     }
 
-    private boolean deletePattern(final NameState parentNameState, final String key, Patterns pattern) {
+    static boolean deletePattern(final NameState parentNameState, final String key, Patterns pattern) {
         if (isNamePattern(pattern)) {
             NameMatcher<NameState> nameMatcher = parentNameState.getKeyTransitionOn(key);
             nameMatcher.deletePattern(pattern);
@@ -394,6 +301,10 @@ public class GenericMachine<T> {
             }
         } else {
             ByteMachine byteMachine = parentNameState.getTransitionOn(key);
+            if (byteMachine == null) {
+                // The delete of another pattern of the key left the ByteMachine empty, and the transition is gone.
+                return false;
+            }
             byteMachine.deletePattern(pattern);
             if (byteMachine.isEmpty()) {
                 parentNameState.removeTransition(key);
@@ -472,7 +383,8 @@ public class GenericMachine<T> {
      */
     public void deleteRule(final T name, final String json) throws IOException {
         try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
+            deletePatternRules(name, JsonRuleCompiler.compile(json, configuration.isRuleOverriding(),
+                    configuration.isIgnoreTrailingContent()));
         } catch (JsonParseException e) {
             deletePatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
         }
@@ -487,7 +399,8 @@ public class GenericMachine<T> {
      */
     public void deleteRule(final T name, final Reader json) throws IOException {
         try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
+            deletePatternRules(name, JsonRuleCompiler.compile(json, configuration.isRuleOverriding(),
+                    configuration.isIgnoreTrailingContent()));
         } catch (JsonParseException e) {
             deletePatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
         }
@@ -502,7 +415,8 @@ public class GenericMachine<T> {
      */
     public void deleteRule(final T name, final InputStream json) throws IOException {
         try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
+            deletePatternRules(name, JsonRuleCompiler.compile(json, configuration.isRuleOverriding(),
+                    configuration.isIgnoreTrailingContent()));
         } catch (JsonParseException e) {
             deletePatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
         }
@@ -512,18 +426,10 @@ public class GenericMachine<T> {
                          final Map<String, List<Patterns>> patterns,
                          final T ruleName) {
         List<String> addedKeys = new ArrayList<>();
-        Set<NameState>[] nameStates = new Set[keys.size()];
-        if (addStep(getStartState(), keys, 0, patterns, ruleName, addedKeys, nameStates).isEmpty()) {
-            SubRuleContext context = subRuleContextGenerator.generate(ruleName);
-            for (int i = 0; i < keys.size(); i++) {
-                boolean isTerminal = i + 1 == keys.size();
-                for (Patterns pattern : patterns.get(keys.get(i))) {
-                    for (NameState nameState : nameStates[i]) {
-                        nameState.addSubRule(ruleName, context, pattern, isTerminal);
-                    }
-                }
-            }
-        }
+        final Set<PatternTransition>[] transitionsForEachKey = new Set[keys.size()];
+        addStep(getStartState(), keys, 0, patterns, addedKeys, transitionsForEachKey);
+        checkAndDeleteUsedFields(
+                subRuleUpdater.addCombinations(ruleName, keys, patterns, transitionsForEachKey));
         addIntoUsedFields(addedKeys);
     }
 
@@ -534,20 +440,15 @@ public class GenericMachine<T> {
      * @param keys All keys of the rule.
      * @param keyIndex The current index for keys.
      * @param patterns Map of key to patterns.
-     * @param ruleName Name of the rule.
      * @param addedKeys Pass in an empty list - this tracks keys that have been added.
-     * @param nameStatesForEachKey Pass in array of length keys.size() - this tracks NameStates accessible by each key.
-     * @return The IDs of sub-rules that used the same rule name and added the same patterns for the same keys at
-     *         keyIndex and greater. If keyIndex==0 and the returned set is empty, then the keys and patterns being
-     *         added represent a new sub-rule.
+     * @param transitionsForEachKey Pass in array of length keys.size() - this tracks the transitions of each key.
      */
-    private Set<SubRuleContext> addStep(final NameState state,
-                                final List<String> keys,
-                                final int keyIndex,
-                                final Map<String, List<Patterns>> patterns,
-                                final T ruleName,
-                                List<String> addedKeys,
-                                final Set<NameState>[] nameStatesForEachKey) {
+    private void addStep(final NameState state,
+                         final List<String> keys,
+                         final int keyIndex,
+                         final Map<String, List<Patterns>> patterns,
+                         final List<String> addedKeys,
+                         final Set<PatternTransition>[] transitionsForEachKey) {
 
         final String key = keys.get(keyIndex);
         ByteMachine byteMachine = state.getTransitionOn(key);
@@ -574,70 +475,35 @@ public class GenericMachine<T> {
             }
         }
 
-        Set<NameState> nameStates = new HashSet<>();
-        if (nameStatesForEachKey[keyIndex] == null) {
-            nameStatesForEachKey[keyIndex] = new HashSet<>();
-        }
-        for (Patterns pattern : patterns.get(key)) {
+        final List<Patterns> patternsForKey = patterns.get(key);
+        final List<NameState> nextStates = new ArrayList<>(patternsForKey.size());
+        for (Patterns pattern : patternsForKey) {
             if (isNamePattern(pattern)) {
                 lastNextState = nameMatcher.addPattern(pattern, lastNextState == null ? new NameState() : lastNextState);
             } else {
                 lastNextState = byteMachine.addPattern(pattern, lastNextState);
             }
-            nameStates.add(lastNextState);
-            nameStatesForEachKey[keyIndex].add(lastNextState);
+            nextStates.add(lastNextState);
         }
 
-        Set<SubRuleContext> candidateSubRuleIds = null;
-        Set<SubRuleContext> candidateSubRuleIdsForThisKey = null;
+        // PatternTransition refuses a null next NameState. The transitions are made after the loop above, when every
+        // pattern of the key is in its matcher, and before a sub-rule is put on any NameState.
+        Set<NameState> nameStates = new HashSet<>();
+        if (transitionsForEachKey[keyIndex] == null) {
+            transitionsForEachKey[keyIndex] = new HashSet<>();
+        }
+        for (int i = 0; i < patternsForKey.size(); i++) {
+            transitionsForEachKey[keyIndex].add(
+                    new PatternTransition(state, patternsForKey.get(i), nextStates.get(i)));
+            nameStates.add(nextStates.get(i));
+        }
+
         final int nextKeyIndex = keyIndex + 1;
-        boolean isTerminal = nextKeyIndex == keys.size();
-        for (NameState nameState : nameStates) {
-
-            if (isTerminal) {
-                candidateSubRuleIds = new HashSet<>();
-                for (Patterns pattern : patterns.get(key)) {
-                    Set<SubRuleContext> subRuleIdsForPattern = nameState.getTerminalSubRuleIdsForPattern(pattern);
-                    Set<SubRuleContext> subRuleIdsForName = subRuleContextGenerator.getIdsGeneratedForName(ruleName);
-                    if (subRuleIdsForPattern != null && subRuleIdsForName != null) {
-                        intersection(subRuleIdsForPattern, subRuleIdsForName, candidateSubRuleIds);
-                    }
-                }
-            } else {
-                candidateSubRuleIds = addStep(nameState, keys, nextKeyIndex, patterns, ruleName,
-                        addedKeys, nameStatesForEachKey);
-                if (candidateSubRuleIds.isEmpty()) {
-                    continue;
-                }
-
-                // This is an optimization for the single pattern, single NameState case. This appears to be the
-                // majority of cases so it's worth the extra code.
-                List<Patterns> patternsForThisKey = patterns.get(key);
-                if (patternsForThisKey.size() == 1 && nameStates.size() == 1) {
-                    candidateSubRuleIdsForThisKey = nameState.getNonTerminalSubRuleIdsForPattern(
-                            patternsForThisKey.get(0));
-                    break;
-                }
-
-                candidateSubRuleIdsForThisKey = new HashSet<>();
-                for (Patterns pattern : patternsForThisKey) {
-                    Set<SubRuleContext> nonTerminalSubRuleIds = nameState.getNonTerminalSubRuleIdsForPattern(pattern);
-                    if (nonTerminalSubRuleIds != null) {
-                        candidateSubRuleIdsForThisKey.addAll(nonTerminalSubRuleIds);
-                    }
-                }
+        if (nextKeyIndex < keys.size()) {
+            for (NameState nameState : nameStates) {
+                addStep(nameState, keys, nextKeyIndex, patterns, addedKeys, transitionsForEachKey);
             }
         }
-
-        if (!isTerminal) {
-            if (candidateSubRuleIdsForThisKey == null) {
-                candidateSubRuleIds.clear();
-            } else {
-                candidateSubRuleIds.retainAll(candidateSubRuleIdsForThisKey);
-            }
-        }
-
-        return candidateSubRuleIds;
     }
 
     private boolean hasValuePatterns(List<Patterns> patterns) {
@@ -645,10 +511,10 @@ public class GenericMachine<T> {
     }
 
     private boolean hasKeyPatterns(List<Patterns> patterns) {
-        return patterns.stream().anyMatch(this::isNamePattern);
+        return patterns.stream().anyMatch(GenericMachine::isNamePattern);
     }
 
-    private boolean isNamePattern(Patterns pattern) {
+    private static boolean isNamePattern(final Patterns pattern) {
         return pattern.type() == MatchType.ABSENT;
     }
 

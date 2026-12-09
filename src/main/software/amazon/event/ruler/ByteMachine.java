@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -180,14 +181,23 @@ class ByteMachine {
     }
 
     private void deleteAnythingButValuesSetPattern(AnythingButValuesSet pattern) {
-        pattern.getValues().forEach(value ->
-            deleteMatchStep(startState, 0, pattern, getParser().parse(pattern.type(), value)));
+        pattern.getValues().forEach(value -> {
+            final InputCharacter[] characters = getParser().parse(pattern.type(), value);
+            if (isWildcardAlone(characters)) {
+                // Only character is wildcard. Remove the start state match, if it is the match of the pattern.
+                if (startStateMatch != null && startStateMatch.getPattern().equals(pattern)) {
+                    startStateMatch = null;
+                }
+                return;
+            }
+            deleteMatchStep(startState, 0, pattern, characters);
+        });
     }
 
     private void deleteMatchPattern(ValuePatterns pattern) {
         final InputCharacter[] characters = getParser().parse(pattern.type(), pattern.pattern());
 
-        if (characters.length == 1 && isWildcard(characters[0])) {
+        if (isWildcardAlone(characters)) {
             // Only character is wildcard. Remove the start state match.
             startStateMatch = null;
             return;
@@ -469,8 +479,10 @@ class ByteMachine {
         // attempt to harvest the possible suffix match
         addSuffixMatch(val, transitionTo, failedAnythingButs);
 
-        if (startStateMatch != null) {
-            transitionTo.add(new NameStateWithPattern(startStateMatch.getNextNameState(), startStateMatch.getPattern()));
+        // The field is read once, so that the match that is added is the one that was tested for null.
+        final ByteMatch startMatch = startStateMatch;
+        if (startMatch != null) {
+            transitionTo.add(new NameStateWithPattern(startMatch.getNextNameState(), startMatch.getPattern()));
         }
 
         // we have to do old-school indexing rather than "for (byte b : val)" because there is some special-casing
@@ -479,7 +491,7 @@ class ByteMachine {
         for (int valIndex = 0; valIndex < val.length; valIndex++) {
             final ByteTransition nextTrans = getTransition(trans, val[valIndex]);
 
-            attemptAddShortcutTransitionMatch(nextTrans, valString, EXACT, transitionTo);
+            addShortcutTransitionMatches(nextTrans, valString, EXACT, transitionTo);
 
             if (!nextTrans.isShortcutTrans()) {
 
@@ -636,19 +648,15 @@ class ByteMachine {
     }
 
     /**
-     * Evaluates if a provided transition is a shortcut transition with a match having a given match type and value. If
-     * so, adds match to transitionTo Set. Used to short-circuit traversal.
-     *
-     * Note: The adjustment mode can ensure the shortcut transition (if exists) is always at the tail of path. Refer to
-     * addEndOfMatch() function for details.
+     * Adds to transitionTo Set the next NameState of every shortcut transition in a provided transition whose match
+     * has a given match type and value. Used to short-circuit traversal.
      *
      * @param transition Transition to evaluate.
      * @param value Value desired in match's pattern.
      * @param expectedMatchType Match type expected in match's pattern.
-     * @param transitionTo Set that match's next name state will be added to if desired match is found.
-     * @return True iff match was added to transitionTo Set.
+     * @param transitionTo Set that the next name states of the matches will be added to if desired matches are found.
      */
-    private boolean attemptAddShortcutTransitionMatch(final ByteTransition transition, final String value,
+    private void addShortcutTransitionMatches(final ByteTransition transition, final String value,
             final MatchType expectedMatchType, final Set<NameStateWithPattern> transitionTo) {
         for (ShortcutTransition shortcut : transition.getShortcuts()) {
             ByteMatch match = shortcut.getMatch();
@@ -656,13 +664,10 @@ class ByteMachine {
             if (match.getPattern().type() == expectedMatchType) {
                 ValuePatterns valuePatterns = (ValuePatterns) match.getPattern();
                 if (valuePatterns.pattern().equals(value)) {
-                    // Only one match is possible for shortcut transition
                     transitionTo.add(new NameStateWithPattern(match.getNextNameState(), match.getPattern()));
-                    return true;
                 }
             }
         }
-        return false;
     }
 
     NameState addPattern(final Patterns pattern) {
@@ -734,15 +739,9 @@ class ByteMachine {
     private NameState addAnythingButValuesSetPattern(AnythingButValuesSet pattern, NameState nameState) {
 
         NameState nameStateToBeReturned = nameState;
-        NameState nameStateChecker = null;
         for(String value : pattern.getValues()) {
+            // The values of one list can lead to more than one NameState.
             nameStateToBeReturned = addMatchValue(pattern, value, nameStateToBeReturned);
-            if (nameStateChecker == null) {
-                nameStateChecker = nameStateToBeReturned;
-            }
-            // all the values in the list must point to the same NameState because they are sharing the same pattern
-            // object.
-            assert nameStateChecker == null || nameStateChecker == nameStateToBeReturned : " nameStateChecker == nameStateToBeReturned";
         }
 
         return nameStateToBeReturned;
@@ -1059,7 +1058,7 @@ class ByteMachine {
     }
 
     // Returns EVERY NameState the anything-but pattern leads to. A shared anything-but transition can
-    // produce one NameState per sub-rule branch, and the delete path (GenericMachine.deleteStep) must
+    // produce one NameState per sub-rule branch, and the delete path must
     // visit all of them; collapsing to a single NameState strands the others (issue #259). This mirrors
     // the value-pattern union semantics of findAllMatchPattern.
     private Set<NameState> findAnythingButPattern(AnythingBut pattern) {
@@ -1083,21 +1082,25 @@ class ByteMachine {
     }
 
     private Set<NameState> findAllMatchPattern(final InputCharacter[] characters, final Patterns pattern) {
+        if (isWildcardAlone(characters)) {
+            // Only character is wildcard. Its match is the start state match, which no transition leads to.
+            return startStateMatch != null && startStateMatch.getPattern().equals(pattern)
+                    ? Collections.singleton(startStateMatch.getNextNameState()) : Collections.emptySet();
+        }
         Set<SingleByteTransition> transitionsToProcess = new HashSet<>();
         transitionsToProcess.add(startState);
-        ByteTransition shortcutTrans = null;
+        final Set<ByteTransition> shortcutTransitions = new HashSet<>();
 
         // Iterate down all possible paths in machine that match characters.
-        outerLoop: for (int i = 0; i < characters.length - 1; i++) {
+        for (int i = 0; i < characters.length - 1; i++) {
             Set<SingleByteTransition> nextTransitionsToProcess = new HashSet<>();
             for (SingleByteTransition trans : transitionsToProcess) {
                 ByteTransition nextTrans = getTransition(trans, characters[i]);
                 for (SingleByteTransition eachTrans : nextTrans.expand()) {
 
-                    // Shortcut and stop outer character loop
                     if (SHORTCUT_MATCH_TYPES.contains(pattern.type()) && eachTrans.isShortcutTrans()) {
-                        shortcutTrans = eachTrans;
-                        break outerLoop;
+                        shortcutTransitions.add(eachTrans);
+                        continue;
                     }
 
                     SingleByteTransition nextByteState = eachTrans.getNextByteState();
@@ -1115,13 +1118,9 @@ class ByteMachine {
         }
 
         // Get all possible transitions for final character.
-        Set<ByteTransition> finalTransitionsToProcess = new HashSet<>();
-        if (shortcutTrans != null) {
-            finalTransitionsToProcess.add(shortcutTrans);
-        } else {
-            for (SingleByteTransition trans : transitionsToProcess) {
-                finalTransitionsToProcess.add(getTransition(trans, characters[characters.length - 1]));
-            }
+        final Set<ByteTransition> finalTransitionsToProcess = new HashSet<>(shortcutTransitions);
+        for (SingleByteTransition trans : transitionsToProcess) {
+            finalTransitionsToProcess.add(getTransition(trans, characters[characters.length - 1]));
         }
 
         Set<NameState> nameStates = new HashSet<>();
@@ -1270,6 +1269,11 @@ class ByteMachine {
             }
         }
 
+        // addRangePattern() adds no match for some ranges that hold no value, such as the open range between 1 and
+        // 1.0000000000000002. Such a range leads to no NameState.
+        if (nextNameStates.isEmpty()) {
+            return null;
+        }
         // There must only have one nextNameState object returned by this range pattern refer to
         // addRangePattern() where only one nextNameState is used by one pattern.
         assert nextNameStates.size() == 1 : "nextNameStates.size() == 1";
@@ -1438,6 +1442,8 @@ class ByteMachine {
     private ByteTransition extendShortcutTransition(final ByteState state, final ByteTransition trans,
                                                     final InputCharacter character, final int currentIndex) {
         if (!trans.isShortcutTrans()) {
+            assert !trans.getShortcuts().iterator().hasNext() || hasDeterminateNextByteState(trans)
+                    : "addEndOfMatch must expand a shortcut on this byte before this step";
             return trans;
         }
 
@@ -1497,8 +1503,7 @@ class ByteMachine {
             // 2. Next state has an indeterminate prefix, so using it would create unintended matches.
             // 3. We're on second last char and last char is wildcard: next state will be composite with match so empty
             //    substring satisfies wildcard. The composite will self-reference and would create unintended matches.
-            nextState = new ByteState();
-            nextState.setIndeterminatePrefix(state.hasIndeterminatePrefix());
+            nextState = newNextByteState(state, character);
             addTransitionNextState(state, character, characters, currentIndex, prevState, pattern, nextState,
                     nameState);
         }
@@ -1523,7 +1528,7 @@ class ByteMachine {
     // We can reach to this function when we have checked the existing characters array from left to right and found we
     // need add the match in the tail character or we find we can shortcut to tail directly without creating new byte
     // transition in the middle. If we met the shortcut transition, we need compare the input value to adjust it
-    // accordingly. Please refer to detail comments in ShortcutTransition.java.
+    // accordingly, or leave it on its byte. Please refer to detail comments in ShortcutTransition.java.
     private NameState addEndOfMatch(ByteState state,
                                     ByteState prevState,
                                     final InputCharacter[] characters,
@@ -1533,17 +1538,20 @@ class ByteMachine {
         final int length = characters.length;
         NameState nameState = (nameStateCandidate == null) ? new NameState() : nameStateCandidate;
 
-        if (length == 1 && isWildcard(characters[0])) {
+        if (isWildcardAlone(characters)) {
             // Only character is '*'. Make the start state a match so empty input is matched.
-            startStateMatch = new ByteMatch(pattern, nameState);
+            startStateMatch = new ByteMatch(pattern, nameState, false);
             return nameState;
         }
 
         ByteTransition trans = getTransition(state, characters[charIndex]);
 
-        // If it is shortcut transition, we need do adjustment first.
-        if (!trans.isEmpty() && trans.isShortcutTrans()) {
-            ShortcutTransition shortcut = (ShortcutTransition) trans;
+        final ShortcutTransition shortcut = findShortcut(trans);
+        // A range pattern goes through a byte without expanding the shortcut on it, so a byte can hold a next state
+        // with a determinate prefix beside a shortcut. Expanding the shortcut there would give the byte a second
+        // such next state, and a range that is added again could follow the other one. So such a shortcut stays as
+        // it is.
+        if (shortcut != null && !hasDeterminateNextByteState(trans)) {
             ByteMatch match = shortcut.getMatch();
             // In add/delete rule path, match must not be null and must not have other match
             assert match != null && SHORTCUT_MATCH_TYPES.contains(match.getPattern().type());
@@ -1591,9 +1599,7 @@ class ByteMachine {
             removeTransition(currentState, charactersInCurrentPos[indexToBeChange], shortcut);
 
             // At last, we link the new created chain to the byte state path, so no uncompleted change can be felt by
-            // reading thread. Note: we already confirmed there is only old shortcut transition at charIndex position,
-            // now we have move it to new position, so we can directly replace previous transition with new transition
-            // pointed to new byte state chain.
+            // reading thread.
             putTransitionNextState(state, characters[charIndex], shortcut, firstNewState);
         }
 
@@ -1629,11 +1635,15 @@ class ByteMachine {
             } else {
                 // trans has match but no next state, we need prepare a next next state to add trans for either last
                 // character or shortcut byte.
-                final ByteState newByteState = new ByteState();
-                newByteState.setIndeterminatePrefix(state.hasIndeterminatePrefix());
-                // Stream will not be empty since trans has been verified as non-empty
-                SingleByteTransition single = trans.expand().iterator().next();
-                putTransitionNextState(state, characters[j], single, newByteState);
+                final ByteState newByteState = newNextByteState(state, characters[j]);
+                // A match on all the members of a multi-byte set must stay the same object on each member. If not, the
+                // lookup of the multi-byte set does not find it. Thus add the next state beside the match, and do not
+                // clone the match.
+                if (isByte(characters[j]) && hasMatchOnMultiByteSet(trans)) {
+                    addTransition(state, characters[j], newByteState);
+                } else {
+                    putTransitionNextState(state, characters[j], trans.expand().iterator().next(), newByteState);
+                }
                 prevState = state;
                 state = newByteState;
             }
@@ -1649,7 +1659,7 @@ class ByteMachine {
                 return insertMatch(characters, j, state, nameState, pattern, prevState);
             } else if (isEligibleForShortcut) {
                 // If current character is not last character, create the shortcut transition with the next
-                ByteMatch byteMatch = new ByteMatch(pattern, nameState);
+                ByteMatch byteMatch = new ByteMatch(pattern, nameState, false);
                 addTransition(state, characters[j], new ShortcutTransition().setMatch(byteMatch));
                 addMatchReferences(byteMatch);
                 return nameState;
@@ -1685,7 +1695,7 @@ class ByteMachine {
         // we make a new NameState and hook it up
         NameState nameState = nextNameState == null ? new NameState() : nextNameState;
 
-        match = new ByteMatch(pattern, nameState);
+        match = new ByteMatch(pattern, nameState, isMultiByteSet(character));
         addMatchReferences(match);
 
         if (isWildcard(character)) {
@@ -1941,10 +1951,8 @@ class ByteMachine {
             // the transition (turning it into a composite) before adding transitions from state and prevState.
             SingleByteTransition single = nextState;
             if (isWildcard(characters[characters.length - 1]) && currentIndex == characters.length - 2) {
-                ByteMatch match = new ByteMatch(pattern, nameState);
+                ByteMatch match = new ByteMatch(pattern, nameState, false);
                 single = nextState.setMatch(match);
-                nextState.setIndeterminatePrefix(true);
-            } else if (isMultiByteSet(character)) {
                 nextState.setIndeterminatePrefix(true);
             }
 
@@ -1998,6 +2006,42 @@ class ByteMachine {
 
         // Add * transition from current state (A) to next state (B).
         state.addTransitionForAllBytes(nextState);
+    }
+
+    private static boolean hasMatchOnMultiByteSet(final ByteTransition transition) {
+        for (final SingleByteTransition single : transition.expand()) {
+            final ByteMatch match = single.getMatch();
+            if (match != null && match.isOnMultiByteSet()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ShortcutTransition findShortcut(final ByteTransition transition) {
+        final Iterator<ShortcutTransition> shortcuts = transition.getShortcuts().iterator();
+        if (!shortcuts.hasNext()) {
+            return null;
+        }
+        final ShortcutTransition shortcut = shortcuts.next();
+        assert !shortcuts.hasNext() : "A byte must not have more than one shortcut transition";
+        return shortcut;
+    }
+
+    private static boolean hasDeterminateNextByteState(final ByteTransition transition) {
+        for (final SingleByteTransition single : transition.expand()) {
+            final ByteState nextState = single.getNextByteState();
+            if (nextState != null && !nextState.hasIndeterminatePrefix()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ByteState newNextByteState(final ByteState state, final InputCharacter character) {
+        final ByteState nextState = new ByteState();
+        nextState.setIndeterminatePrefix(state.hasIndeterminatePrefix() || isMultiByteSet(character));
+        return nextState;
     }
 
     private static void putTransitionNextState(ByteState state, InputCharacter character,
@@ -2104,8 +2148,16 @@ class ByteMachine {
         return character.getType() == InputCharacterType.WILDCARD;
     }
 
+    private static boolean isWildcardAlone(InputCharacter[] characters) {
+        return characters.length == 1 && isWildcard(characters[0]);
+    }
+
     private static boolean isMultiByteSet(InputCharacter character) {
         return character.getType() == InputCharacterType.MULTI_BYTE_SET;
+    }
+
+    ByteState getStartState() {
+        return startState;
     }
 
     public int evaluateComplexity(MachineComplexityEvaluator evaluator) {

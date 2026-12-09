@@ -147,7 +147,9 @@ class StructuredFinder {
         if (terminals == null) {
             return;
         }
-        if (candidates == null || candidates.isEmpty()) {
+        // Null is the first step, where all sub-rules are candidates. A set that is empty was emptied by a delete
+        // after the match took it as its candidates, and then no sub-rule is a candidate.
+        if (candidates == null) {
             for (final SubRuleContext t : terminals) {
                 matched.add(t.getRuleName());
             }
@@ -164,7 +166,8 @@ class StructuredFinder {
         if (ids == null) {
             return null;
         }
-        if (current == null || current.isEmpty()) {
+        // Null is the first step. An emptied set of candidates leaves no candidate, as in collectRules().
+        if (current == null) {
             return ids;
         }
         final Set<SubRuleContext> result = new HashSet<>();
