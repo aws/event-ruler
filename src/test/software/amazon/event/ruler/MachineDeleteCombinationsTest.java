@@ -42,6 +42,12 @@ public class MachineDeleteCombinationsTest {
     private static final int CHURN_CYCLES = 40;
     private static final int MAX_SUB_RULE_IDS_AHEAD = 20;
     private static final int MAXIMUM_RULE_SIZE = 256;
+    // Numeric ranges between two neighbouring doubles, open at both ends. The encoded bounds of the first differ in
+    // their last byte, those of the second in their last two, and those of the third in their last eight.
+    private static final List<String> RANGES_WITHOUT_NUMBER = asList(
+            "{\"numeric\": [\">\", 1, \"<\", 1.0000000000000002]}",
+            "{\"numeric\": [\">\", 1.0000000000000282, \"<\", 1.0000000000000284]}",
+            "{\"numeric\": [\">\", 0.9999999999999999, \"<\", 1]}");
 
     private static List<Machine> machinesWithBothReuseModes() {
         return asList(new Machine(), Machine.builder().withAdditionalNameStateReuse(true).build());
@@ -2547,6 +2553,73 @@ public class MachineDeleteCombinationsTest {
                 assertEquals(rule, Collections.emptySet(), matches(machine, "{\"b\": \"xb\"}"));
                 machine.deleteRule("r2", rule);
                 assertTrue(rule, machine.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_AddHoldsEarlierAddsOfNameBesideRangeWithoutNumber_THEN_EveryCombinationMatches()
+            throws Exception {
+        for (final String range : RANGES_WITHOUT_NUMBER) {
+            final String third = "{\"a\": [\"x\", \"y\"], \"b\": [\"1\", \"2\", " + range + "]}";
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r", "{\"a\": [\"x\"], \"b\": [\"1\"]}");
+                machine.addRule("r", "{\"a\": [\"y\"], \"b\": [\"2\", " + range + "]}");
+
+                machine.addRule("r", third);
+
+                for (final String a : asList("x", "y")) {
+                    for (final String b : asList("1", "2")) {
+                        assertEquals(range, only("r"), matches(machine, twoFieldEvent(a, b)));
+                    }
+                }
+                assertEquals(range, Collections.emptySet(), matches(machine, twoFieldEvent("z", "1")));
+                assertEquals(range, Collections.emptySet(), matches(machine, "{\"a\": \"x\", \"b\": 1}"));
+                machine.deleteRule("r", third);
+                for (final String a : asList("x", "y")) {
+                    for (final String b : asList("1", "2")) {
+                        assertEquals(range, Collections.emptySet(), matches(machine, twoFieldEvent(a, b)));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_DeleteNamesPartOfListThatHoldsRangeWithoutNumber_THEN_RestOfListMatchesUntilItIsDeleted()
+            throws Exception {
+        for (final String range : RANGES_WITHOUT_NUMBER) {
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r", "{\"x\": [" + range + ", \"x\", \"y\"]}");
+
+                machine.deleteRule("r", "{\"x\": [\"x\"]}");
+
+                assertEquals(range, Collections.emptySet(), matches(machine, "{\"x\": \"x\"}"));
+                assertEquals(range, only("r"), matches(machine, "{\"x\": \"y\"}"));
+                machine.deleteRule("r", "{\"x\": [" + range + ", \"y\"]}");
+                assertEquals(range, Collections.emptySet(), matches(machine, "{\"x\": \"y\"}"));
+                assertEquals(range, Collections.emptySet(), matches(machine, "{\"x\": 1}"));
+            }
+        }
+    }
+
+    @Test
+    public void WHEN_RangeHoldsOnlyOneOfItsBounds_THEN_RuleMatchesItUntilItIsDeleted() throws Exception {
+        final String[][] rangesAndNumbers = {
+            {"{\"numeric\": [\">\", 1, \"<=\", 1.0000000000000002]}", "1.0000000000000002"},
+            {"{\"numeric\": [\">=\", 1, \"<\", 1.0000000000000002]}", "1"}};
+        for (final String[] rangeAndNumber : rangesAndNumbers) {
+            final String rule = "{\"x\": [" + rangeAndNumber[0] + ", \"y\"]}";
+            final String event = "{\"x\": " + rangeAndNumber[1] + "}";
+            for (final Machine machine : machinesWithBothReuseModes()) {
+                machine.addRule("r", rule);
+                assertEquals(rule, only("r"), matches(machine, event));
+
+                machine.deleteRule("r", "{\"x\": [\"y\"]}");
+                assertEquals(rule, only("r"), matches(machine, event));
+
+                machine.deleteRule("r", rule);
+                assertEquals(rule, Collections.emptySet(), matches(machine, event));
             }
         }
     }

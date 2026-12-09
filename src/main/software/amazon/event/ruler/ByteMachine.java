@@ -1269,6 +1269,11 @@ class ByteMachine {
             }
         }
 
+        // addRangePattern() adds no match for some ranges that hold no value, such as the open range between 1 and
+        // 1.0000000000000002. Such a range leads to no NameState.
+        if (nextNameStates.isEmpty()) {
+            return null;
+        }
         // There must only have one nextNameState object returned by this range pattern refer to
         // addRangePattern() where only one nextNameState is used by one pattern.
         assert nextNameStates.size() == 1 : "nextNameStates.size() == 1";

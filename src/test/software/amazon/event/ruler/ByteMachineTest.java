@@ -380,6 +380,26 @@ public class ByteMachineTest {
     }
 
     @Test
+    public void WHEN_RangeWithoutNumberIsDeleted_THEN_DeleteReturnsAndOtherPatternStays() {
+        // Each range lies between two neighbouring doubles and is open at both ends. The encoded bounds of the first
+        // differ in their last byte, those of the second in their last two, and those of the third in their last eight.
+        final String[][] boundsOfRanges = {{"1", "1.0000000000000002"},
+                {"1.0000000000000282", "1.0000000000000284"}, {"0.9999999999999999", "1"}};
+        for (final String[] bounds : boundsOfRanges) {
+            final Range range = Range.between(bounds[0], true, bounds[1], true);
+            final Patterns value = Patterns.exactMatch("\"x\"");
+            final ByteMachine cut = new ByteMachine();
+            cut.addPattern(value);
+            cut.addPattern(range);
+
+            cut.deletePattern(range);
+
+            assertNull(bounds[0], cut.findPattern(range));
+            assertNotNull(bounds[0], cut.findPattern(value));
+        }
+    }
+
+    @Test
     public void WHEN_AnExactMatchAndAPrefixMatchCoincide_THEN_TwoNameStateJumpsAreGenerated() {
         ByteMachine cut = new ByteMachine();
         cut.addPattern(Patterns.exactMatch("horse"));
