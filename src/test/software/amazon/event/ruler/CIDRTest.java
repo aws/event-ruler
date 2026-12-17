@@ -3,6 +3,7 @@ package software.amazon.event.ruler;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -10,10 +11,47 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class CIDRTest {
+
+    @Test
+    public void testRangeEqualityIncludesCidrFlag() {
+        Range cidr = CIDR.cidr("10.0.0.0/24");
+        Range numeric = Range.between(cidr.bottom, cidr.openBottom, cidr.top, cidr.openTop);
+        Range sameCidr = CIDR.cidr("10.0.0.0/24");
+
+        assertNotEquals(cidr, numeric);
+        assertNotEquals(numeric, cidr);
+        assertEquals(cidr, sameCidr);
+        assertEquals(cidr.hashCode(), sameCidr.hashCode());
+    }
+
+    @Test
+    public void testCidrAndNumericRangesWithSameBounds() throws Exception {
+        Range cidr = CIDR.cidr("10.0.0.0/24");
+        Range numeric = Range.between(cidr.bottom, cidr.openBottom, cidr.top, cidr.openTop);
+
+        assertMixedRangeRule(cidr, numeric);
+        assertMixedRangeRule(numeric, cidr);
+    }
+
+    private static void assertMixedRangeRule(Range first, Range second) throws Exception {
+        Machine machine = new Machine();
+        Map<String, List<Patterns>> rule = Collections.singletonMap("a", Arrays.asList(first, second));
+        machine.addPatternRule("r", rule);
+
+        for (int i = 0; i < 256; i++) {
+            String event = "{\"a\":\"10.0.0." + i + "\"}";
+            assertEquals(event, Collections.singletonList("r"), machine.rulesForJSONEvent(event));
+        }
+        assertTrue(machine.rulesForJSONEvent("{\"a\":\"10.0.1.0\"}").isEmpty());
+
+        machine.deletePatternRule("r", rule);
+        assertTrue(machine.isEmpty());
+    }
 
     @Test
     public void SpotMalformedCIDRs() {

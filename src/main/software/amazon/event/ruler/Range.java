@@ -180,6 +180,7 @@ public final class Range extends Patterns {
 
         return openBottom == range.openBottom &&
                openTop == range.openTop &&
+               isCIDR == range.isCIDR &&
                Arrays.equals(bottom, range.bottom) &&
                Arrays.equals(top, range.top);
     }
@@ -191,6 +192,7 @@ public final class Range extends Patterns {
         result = 31 * result + Boolean.hashCode(openBottom);
         result = 31 * result + Arrays.hashCode(top);
         result = 31 * result + Boolean.hashCode(openTop);
+        result = 31 * result + Boolean.hashCode(isCIDR);
         return result;
     }
 
