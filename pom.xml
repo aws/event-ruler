@@ -37,7 +37,7 @@
     <junit.version>4.13.2</junit.version>
     <compiler.plugin.version>3.16.0</compiler.plugin.version>
     <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
-    <source.plugin.version>3.4.0</source.plugin.version>
+    <source.plugin.version>3.5.0</source.plugin.version>
     <gpg.plugin.version>3.2.8</gpg.plugin.version>
     <central.publishing.plugin.version>0.12.0</central.publishing.plugin.version>
     <checkstyle.plugin.version>3.6.0</checkstyle.plugin.version>
