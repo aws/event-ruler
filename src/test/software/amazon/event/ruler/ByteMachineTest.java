@@ -1625,6 +1625,16 @@ public class ByteMachineTest {
     }
 
     @Test
+    public void testAnythingButSuffixEqualsIgnoreCaseWithSharedSuffix() {
+        testPatternPermutations(
+                new PatternMatch(Patterns.anythingButSuffixEqualsIgnoreCase("abcȺ"),
+                        "", "bcⱥ", "abcȺx", "other"),
+                new PatternMatch(Patterns.suffixEqualsIgnoreCaseMatch("abcȺ"),
+                        "abcȺ", "aBCⱥ", "xABCȺ")
+        );
+    }
+
+    @Test
     public void testSuffixEqualsIgnoreCaseWithPrefixEqualsIgnoreCaseMatchBeingAddedLater() {
         String[] noMatches = new String[] { "", "ab", "bcȺ", "bcⱥ" };
         testPatternPermutations(noMatches,

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 
 import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_IGNORE_CASE;
 import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_SUFFIX;
+import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE;
 import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_WILDCARD;
 import static software.amazon.event.ruler.MatchType.EQUALS_IGNORE_CASE;
 import static software.amazon.event.ruler.MatchType.PREFIX_EQUALS_IGNORE_CASE;
@@ -73,7 +74,7 @@ public class DefaultParser implements MatchTypeParser, ByteParser {
             return equalsIgnoreCaseParser.parse(value);
         } else if (type == SUFFIX || type == ANYTHING_BUT_SUFFIX) {
             return suffixParser.parse(value);
-        } else if (type == SUFFIX_EQUALS_IGNORE_CASE) {
+        } else if (type == SUFFIX_EQUALS_IGNORE_CASE || type == ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE) {
             return suffixEqualsIgnoreCaseParser.parse(value);
         }
 

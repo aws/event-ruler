@@ -440,7 +440,7 @@ public class JsonRuleCompiler {
         } else if (Constants.SUFFIX_MATCH.equals(matchTypeName)) {
             final JsonToken suffixToken = parser.nextToken();
             if (suffixToken == JsonToken.START_OBJECT) {
-                return processSuffixEqualsIgnoreCaseExpression(parser);
+                return processSuffixEqualsIgnoreCaseExpression(parser, false);
             }
 
             if (suffixToken != JsonToken.VALUE_STRING) {
@@ -490,6 +490,9 @@ public class JsonRuleCompiler {
                 }
 
                 anythingButExpressionToken = parser.nextToken();
+                if (matchType == MatchType.ANYTHING_BUT_SUFFIX && anythingButExpressionToken == JsonToken.START_OBJECT) {
+                    return processSuffixEqualsIgnoreCaseExpression(parser, true);
+                }
             }
 
             if (anythingButExpressionToken != JsonToken.START_ARRAY &&
@@ -593,7 +596,8 @@ public class JsonRuleCompiler {
         return pattern;
     }
 
-    private static Patterns processSuffixEqualsIgnoreCaseExpression(final JsonParser parser) throws IOException {
+    static Patterns processSuffixEqualsIgnoreCaseExpression(final JsonParser parser, boolean anythingBut)
+            throws IOException {
         final JsonToken suffixObject = parser.nextToken();
         if (suffixObject != JsonToken.FIELD_NAME) {
             barf(parser, "Suffix expression name not found");
@@ -608,14 +612,17 @@ public class JsonRuleCompiler {
         if (suffixEqualsIgnoreCase != JsonToken.VALUE_STRING) {
             barf(parser, "equals-ignore-case match pattern must be a string");
         }
-        final Patterns pattern = Patterns.suffixEqualsIgnoreCaseMatch(parser.getText() + '"');
-        if (parser.nextToken() != JsonToken.END_OBJECT) {
+        String text = parser.getText();
+        if (anythingBut && text.isEmpty()) {
+            barf(parser, "Null prefix/suffix not allowed");
+        }
+        // Close the equals-ignore-case and suffix objects, plus the optional anything-but wrapper.
+        if (parser.nextToken() != JsonToken.END_OBJECT || parser.nextToken() != JsonToken.END_OBJECT
+                || (anythingBut && parser.nextToken() != JsonToken.END_OBJECT)) {
             barf(parser, "Only one key allowed in match expression");
         }
-        if (parser.nextToken() != JsonToken.END_OBJECT) {
-            barf(parser, "Only one key allowed in match expression");
-        }
-        return pattern;
+        return anythingBut ? Patterns.anythingButSuffixEqualsIgnoreCase(text + '"')
+                : Patterns.suffixEqualsIgnoreCaseMatch(text + '"');
     }
 
     private static Patterns processAnythingButListMatchExpression(JsonParser parser) throws JsonParseException {
