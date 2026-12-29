@@ -17,6 +17,7 @@ import javax.annotation.concurrent.ThreadSafe;
 
 import static software.amazon.event.ruler.CompoundByteTransition.coalesce;
 import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_SUFFIX;
+import static software.amazon.event.ruler.MatchType.ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE;
 import static software.amazon.event.ruler.MatchType.EQUALS_IGNORE_CASE;
 import static software.amazon.event.ruler.MatchType.EXACT;
 import static software.amazon.event.ruler.MatchType.EXISTS;
@@ -146,6 +147,7 @@ class ByteMachine {
             case ANYTHING_BUT_IGNORE_CASE:
             case ANYTHING_BUT_PREFIX:
             case ANYTHING_BUT_SUFFIX:
+            case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
             case ANYTHING_BUT_WILDCARD:
                 assert pattern instanceof AnythingButValuesSet;
                 deleteAnythingButValuesSetPattern((AnythingButValuesSet) pattern);
@@ -505,6 +507,7 @@ class ByteMachine {
                             transitionTo.add(new NameStateWithPattern(match.getNextNameState(), match.getPattern()));
                             break;
                         case ANYTHING_BUT_SUFFIX:
+                        case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
                         case SUFFIX:
                         case SUFFIX_EQUALS_IGNORE_CASE:
                         case EXISTS:
@@ -623,7 +626,8 @@ class ByteMachine {
                     MatchType patternType = match.getPattern().type();
                     if (patternType == SUFFIX || patternType == SUFFIX_EQUALS_IGNORE_CASE) {
                         transitionTo.add(new NameStateWithPattern(match.getNextNameState(), match.getPattern()));
-                    } else if (patternType == ANYTHING_BUT_SUFFIX) {
+                    } else if (patternType == ANYTHING_BUT_SUFFIX
+                            || patternType == ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE) {
                         addToAnythingButsMap(failedAnythingButs, match.getNextNameState(), match.getPattern());
                     }
                 }
@@ -687,6 +691,7 @@ class ByteMachine {
                 return addAnythingButPattern((AnythingBut) pattern, nameState);
             case ANYTHING_BUT_IGNORE_CASE:
             case ANYTHING_BUT_SUFFIX:
+            case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
             case ANYTHING_BUT_PREFIX:
             case ANYTHING_BUT_WILDCARD:
                 assert pattern instanceof AnythingButValuesSet;
@@ -1040,6 +1045,7 @@ class ByteMachine {
             return findAnythingButPattern((AnythingBut) pattern);
         case ANYTHING_BUT_IGNORE_CASE:
         case ANYTHING_BUT_SUFFIX:
+        case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
         case ANYTHING_BUT_PREFIX:
         case ANYTHING_BUT_WILDCARD:
             assert pattern instanceof AnythingButValuesSet;
@@ -1774,6 +1780,7 @@ class ByteMachine {
             addToAnythingButsMap(anythingButs, match.getNextNameState(), match.getPattern());
             break;
         case ANYTHING_BUT_SUFFIX:
+        case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
             hasSuffix.incrementAndGet();
             addToAnythingButsMap(anythingButs, match.getNextNameState(), match.getPattern());
             break;
@@ -1877,6 +1884,7 @@ class ByteMachine {
             removeFromAnythingButsMap(anythingButs, match.getNextNameState(), match.getPattern());
             break;
         case ANYTHING_BUT_SUFFIX:
+        case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
             hasSuffix.decrementAndGet();
             removeFromAnythingButsMap(anythingButs, match.getNextNameState(), match.getPattern());
             break;

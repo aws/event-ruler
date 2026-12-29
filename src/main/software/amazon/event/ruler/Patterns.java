@@ -117,6 +117,11 @@ public class Patterns implements Cloneable  {
                 anythingButs.stream().map(s -> new StringBuilder(s).reverse().toString()).collect(Collectors.toSet()));
     }
 
+    public static AnythingButValuesSet anythingButSuffixEqualsIgnoreCase(final String suffix) {
+        return new AnythingButValuesSet(MatchType.ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE,
+                Collections.singleton(new StringBuilder(suffix).reverse().toString()));
+    }
+
     public static AnythingButValuesSet anythingButWildcard(final String value) {
         return new AnythingButValuesSet(MatchType.ANYTHING_BUT_WILDCARD, Collections.singleton(value));
     }

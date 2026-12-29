@@ -140,6 +140,11 @@ public class Ruler {
                 }
                 return false;
 
+            case ANYTHING_BUT_SUFFIX_EQUALS_IGNORE_CASE:
+                AnythingButValuesSet excludedSuffixes = (AnythingButValuesSet) pattern;
+                String reversed = new StringBuilder(val.asText()).append('"').reverse().toString();
+                return val.isTextual() && excludedSuffixes.getValues().stream()
+                        .noneMatch(v -> reversed.regionMatches(true, 0, v, 0, v.length()));
             case ANYTHING_BUT_SUFFIX:
                 AnythingButValuesSet anythingButSuffixPattern = (AnythingButValuesSet) pattern;
                 String valueForSuffix = val.asText() + '"';

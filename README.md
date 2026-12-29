@@ -216,6 +216,15 @@ Anything-but suffix:
 }
 ```
 
+To exclude filenames ending in `.png` regardless of case, use `equals-ignore-case` inside `suffix`.
+This rule rejects `photo.PNG` and `photo.PnG` and matches `photo.jpg` and `photo.png.bak`.
+
+```javascript
+{
+  "FileName": [ { "anything-but": { "suffix": { "equals-ignore-case": ".png" } } } ]
+}
+```
+
 Anything-but suffix list (strings):
 ```javascript
 {

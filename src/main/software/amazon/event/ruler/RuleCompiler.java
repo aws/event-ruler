@@ -345,7 +345,7 @@ public final class RuleCompiler {
         } else if (Constants.SUFFIX_MATCH.equals(matchTypeName)) {
             final JsonToken suffixToken = parser.nextToken();
             if (suffixToken == JsonToken.START_OBJECT) {
-                return processSuffixEqualsIgnoreCaseExpression(parser);
+                return JsonRuleCompiler.processSuffixEqualsIgnoreCaseExpression(parser, false);
             }
 
             if (suffixToken != JsonToken.VALUE_STRING) {
@@ -385,6 +385,9 @@ public final class RuleCompiler {
                         barf(parser, "Unsupported anything-but pattern: " + anythingButObjectOp);
                     }
                     final JsonToken anythingButParamType = parser.nextToken();
+                    if (isSuffix && anythingButParamType == JsonToken.START_OBJECT) {
+                        return JsonRuleCompiler.processSuffixEqualsIgnoreCaseExpression(parser, true);
+                    }
                     if (anythingButParamType != JsonToken.VALUE_STRING) {
                         barf(parser, "prefix/suffix match pattern must be a string");
                     }
@@ -500,31 +503,6 @@ public final class RuleCompiler {
             barf(parser, "equals-ignore-case match pattern must be a string");
         }
         final Patterns pattern = Patterns.prefixEqualsIgnoreCaseMatch('"' + parser.getText());
-        if (parser.nextToken() != JsonToken.END_OBJECT) {
-            barf(parser, "Only one key allowed in match expression");
-        }
-        if (parser.nextToken() != JsonToken.END_OBJECT) {
-            barf(parser, "Only one key allowed in match expression");
-        }
-        return pattern;
-    }
-
-    private static Patterns processSuffixEqualsIgnoreCaseExpression(final JsonParser parser) throws IOException {
-        final JsonToken suffixObject = parser.nextToken();
-        if (suffixObject != JsonToken.FIELD_NAME) {
-            barf(parser, "Suffix expression name not found");
-        }
-
-        final String suffixObjectOp = parser.getCurrentName();
-        if (!Constants.EQUALS_IGNORE_CASE.equals(suffixObjectOp)) {
-            barf(parser, "Unsupported suffix pattern: " + suffixObjectOp);
-        }
-
-        final JsonToken suffixEqualsIgnoreCase = parser.nextToken();
-        if (suffixEqualsIgnoreCase != JsonToken.VALUE_STRING) {
-            barf(parser, "equals-ignore-case match pattern must be a string");
-        }
-        final Patterns pattern = Patterns.suffixEqualsIgnoreCaseMatch(parser.getText() + '"');
         if (parser.nextToken() != JsonToken.END_OBJECT) {
             barf(parser, "Only one key allowed in match expression");
         }
