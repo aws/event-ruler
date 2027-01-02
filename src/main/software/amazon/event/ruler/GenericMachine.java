@@ -1,5 +1,6 @@
 package software.amazon.event.ruler;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
@@ -40,6 +41,8 @@ public class GenericMachine<T> {
      * This could be increased but is an initial control
      */
     private static final int MAXIMUM_RULE_SIZE = 256;
+
+    private static final int READ_BUFFER_SIZE = 4096;
 
     private final GenericMachineConfiguration configuration;
 
@@ -426,11 +429,7 @@ public class GenericMachine<T> {
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final Reader json) throws IOException {
-        try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> addPatternRule(name, rule));
-        } catch (JsonParseException e) {
-            addPatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
-        }
+        addRule(name, readAll(json));
     }
 
     /**
@@ -441,11 +440,7 @@ public class GenericMachine<T> {
      * @param json the JSON form of the rule
      */
     public void addRule(final T name, final InputStream json) throws IOException {
-        try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> addPatternRule(name, rule));
-        } catch (JsonParseException e) {
-            addPatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
-        }
+        addRule(name, readAll(json));
     }
 
     /**
@@ -486,11 +481,7 @@ public class GenericMachine<T> {
      * @param json the JSON form of the rule
      */
     public void deleteRule(final T name, final Reader json) throws IOException {
-        try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
-        } catch (JsonParseException e) {
-            deletePatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
-        }
+        deleteRule(name, readAll(json));
     }
 
     /**
@@ -501,11 +492,38 @@ public class GenericMachine<T> {
      * @param json the JSON form of the rule
      */
     public void deleteRule(final T name, final InputStream json) throws IOException {
+        final byte[] bytes = readAll(json);
         try {
-            JsonRuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
+            JsonRuleCompiler.compile(bytes, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()).forEach(rule -> deletePatternRule(name, rule));
         } catch (JsonParseException e) {
-            deletePatternRule(name, RuleCompiler.compile(json, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
+            deletePatternRule(name, RuleCompiler.compile(bytes, configuration.isRuleOverriding(), configuration.isIgnoreTrailingContent()));
         }
+    }
+
+    // A rule that JsonRuleCompiler rejects is compiled again by RuleCompiler, and a Reader or an InputStream can be
+    // read only once.
+    private static String readAll(final Reader source) throws IOException {
+        final StringBuilder content = new StringBuilder();
+        try (Reader reader = source) {
+            final char[] buffer = new char[READ_BUFFER_SIZE];
+            int count;
+            while ((count = reader.read(buffer)) != -1) {
+                content.append(buffer, 0, count);
+            }
+        }
+        return content.toString();
+    }
+
+    private static byte[] readAll(final InputStream source) throws IOException {
+        final ByteArrayOutputStream content = new ByteArrayOutputStream();
+        try (InputStream stream = source) {
+            final byte[] buffer = new byte[READ_BUFFER_SIZE];
+            int count;
+            while ((count = stream.read(buffer)) != -1) {
+                content.write(buffer, 0, count);
+            }
+        }
+        return content.toByteArray();
     }
 
     private void addStep(final List<String> keys,
