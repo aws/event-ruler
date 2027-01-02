@@ -176,12 +176,7 @@ public class GenericMachine<T> {
      * @param namevals names and values which make up the rule
      */
     public void addRule(final T name, final Map<String, List<String>> namevals) {
-        final Map<String, List<Patterns>> patternMap = new HashMap<>();
-        for (final Map.Entry<String, List<String>> nameVal : namevals.entrySet()) {
-            patternMap.put(nameVal.getKey(), nameVal.getValue().stream().map(Patterns::exactMatch).
-                    collect(Collectors.toList()));
-        }
-        addPatternRule(name, patternMap);
+        addPatternRule(name, toPatternMap(namevals));
     }
 
     /**
@@ -252,12 +247,32 @@ public class GenericMachine<T> {
     }
 
     public void deleteRule(final T name, final Map<String, List<String>> namevals) {
+        deletePatternRule(name, toPatternMap(namevals));
+    }
+
+    private static Map<String, List<Patterns>> toPatternMap(final Map<String, List<String>> namevals) {
         final Map<String, List<Patterns>> patternMap = new HashMap<>();
         for (final Map.Entry<String, List<String>> nameVal : namevals.entrySet()) {
-            patternMap.put(nameVal.getKey(), nameVal.getValue().stream().map(Patterns::exactMatch)
-                    .collect(Collectors.toList()));
+            final List<Patterns> patterns = new ArrayList<>();
+            for (final String value : nameVal.getValue()) {
+                addValuePatterns(value, patterns);
+            }
+            patternMap.put(nameVal.getKey(), patterns);
         }
-        deletePatternRule(name, patternMap);
+        return patternMap;
+    }
+
+    // Once any rule has a numeric pattern on a field, ByteMachine reads the numbers of that field only in their
+    // ComparableNumber form. So a number needs a pattern in that form beside its text, as in JsonRuleCompiler.
+    private static void addValuePatterns(final String value, final List<Patterns> patterns) {
+        if (!value.isEmpty() && (value.charAt(0) == '-' || Character.isDigit(value.charAt(0)))) {
+            try {
+                patterns.add(Patterns.numericEquals(value));
+            } catch (IllegalArgumentException e) {
+                // Not a number, or one that ComparableNumber cannot represent: only the text can match.
+            }
+        }
+        patterns.add(Patterns.exactMatch(value));
     }
 
     private Set<SubRuleContext> deleteStep(final NameState state,

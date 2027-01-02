@@ -3368,4 +3368,73 @@ public class MachineTest {
         assertNotNull(JsonRuleCompiler.check(rule + "}"));
         assertNotNull(RuleCompiler.check(rule + "}"));
     }
+
+    @Test
+    public void testNumberInNameValueRuleMatchesBesideNumericRule() throws Exception {
+        Map<String, List<String>> namevals = new HashMap<>();
+        namevals.put("x", asList("5", "-3.0e5"));
+        String numericRule = "{ \"x\": [ { \"numeric\": [ \"<\", 100 ] } ] }";
+        String[] events = { "{ \"x\": 5 }", "{ \"x\": -3.0e5 }" };
+
+        Machine machine = new Machine();
+        machine.addRule("namevals", namevals);
+        for (String event : events) {
+            assertEquals(event, Collections.singletonList("namevals"), machine.rulesForJSONEvent(event));
+        }
+
+        machine.addRule("numeric", numericRule);
+        for (String event : events) {
+            assertEquals(event, new HashSet<>(asList("namevals", "numeric")),
+                    new HashSet<>(machine.rulesForJSONEvent(event)));
+        }
+        assertEquals(new HashSet<>(asList("namevals", "numeric")),
+                new HashSet<>(machine.rulesForEvent(asList("x", "5"))));
+        assertEquals(Collections.singletonList("numeric"), machine.rulesForJSONEvent("{ \"x\": 6 }"));
+
+        machine.deleteRule("namevals", namevals);
+        for (String event : events) {
+            assertEquals(event, Collections.singletonList("numeric"), machine.rulesForJSONEvent(event));
+        }
+        machine.deleteRule("numeric", numericRule);
+        assertTrue(machine.isEmpty());
+    }
+
+    @Test
+    public void testNameValueRuleIsTheSameRuleAsItsJsonForm() throws Exception {
+        String json = "{ \"x\": [ 5, 12345678901234567890123, \"5\", true, null ] }";
+        Map<String, List<String>> namevals = Collections.singletonMap("x",
+                asList("5", "12345678901234567890123", "\"5\"", "true", "null"));
+        String[] matching = { "5", "5.0", "12345678901234567890123", "\"5\"", "true", "null" };
+        String[] notMatching = { "6", "-5", "12345678901234567890124", "\"5.0\"", "false" };
+
+        Machine fromNamevals = new Machine();
+        fromNamevals.addRule("r", namevals);
+        Machine fromJson = new Machine();
+        fromJson.addRule("r", json);
+        for (Machine machine : asList(fromNamevals, fromJson)) {
+            for (String value : matching) {
+                assertEquals(value, Collections.singletonList("r"), machine.rulesForJSONEvent("{ \"x\": " + value + " }"));
+            }
+            for (String value : notMatching) {
+                assertEquals(value, Collections.emptyList(), machine.rulesForJSONEvent("{ \"x\": " + value + " }"));
+            }
+        }
+
+        fromNamevals.deleteRule("r", json);
+        assertTrue(fromNamevals.isEmpty());
+        fromJson.deleteRule("r", namevals);
+        assertTrue(fromJson.isEmpty());
+    }
+
+    @Test
+    public void testTextThatStartsLikeANumberInNameValueRule() throws Exception {
+        Map<String, List<String>> namevals = Collections.singletonMap("x", asList("-", "2017-10-02", "10.0.0.1"));
+        Machine machine = new Machine();
+        machine.addRule("r", namevals);
+        for (String value : asList("-", "2017-10-02", "10.0.0.1")) {
+            assertEquals(value, Collections.singletonList("r"), machine.rulesForEvent(asList("x", value)));
+        }
+        machine.deleteRule("r", namevals);
+        assertTrue(machine.isEmpty());
+    }
 }
