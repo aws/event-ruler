@@ -3368,4 +3368,64 @@ public class MachineTest {
         assertNotNull(JsonRuleCompiler.check(rule + "}"));
         assertNotNull(RuleCompiler.check(rule + "}"));
     }
+
+    @Test
+    public void testOrAsFieldNameFromReaderAndInputStream() throws Exception {
+        String rule = "{ \"source\": [ \"aws.cloudwatch\" ], \"$or\": { \"metricType\": [ \"Größe\" ] } }";
+        String event = "{ \"source\": \"aws.cloudwatch\", \"$or\": { \"metricType\": \"Größe\" } }";
+        byte[] ruleBytes = rule.getBytes(StandardCharsets.UTF_8);
+        List<String> matched = Collections.singletonList("r");
+
+        Machine machine = new Machine();
+        machine.addRule("r", new StringReader(rule));
+        assertEquals(matched, machine.rulesForJSONEvent(event));
+        machine.deleteRule("r", new StringReader(rule));
+        assertTrue(machine.isEmpty());
+
+        machine.addRule("r", new ByteArrayInputStream(ruleBytes));
+        assertEquals(matched, machine.rulesForJSONEvent(event));
+        machine.deleteRule("r", new ByteArrayInputStream(ruleBytes));
+        assertTrue(machine.isEmpty());
+    }
+
+    @Test
+    public void testInvalidRuleFromReaderAndInputStreamReportsTheProblem() {
+        String rule = "{ \"a\": [ { \"foo\": \"child\" } ] }";
+        byte[] ruleBytes = rule.getBytes(StandardCharsets.UTF_8);
+        String problem = "Unrecognized match type foo";
+        Machine machine = new Machine();
+
+        assertIOExceptionStartsWith(problem, () -> machine.addRule("r", rule));
+        assertIOExceptionStartsWith(problem, () -> machine.addRule("r", new StringReader(rule)));
+        assertIOExceptionStartsWith(problem, () -> machine.addRule("r", new ByteArrayInputStream(ruleBytes)));
+        assertIOExceptionStartsWith(problem, () -> machine.deleteRule("r", rule));
+        assertIOExceptionStartsWith(problem, () -> machine.deleteRule("r", new StringReader(rule)));
+        assertIOExceptionStartsWith(problem, () -> machine.deleteRule("r", new ByteArrayInputStream(ruleBytes)));
+    }
+
+    @Test
+    public void testRuleLongerThanOneReadFromReaderAndInputStream() throws Exception {
+        char[] value = new char[20_000];
+        Arrays.fill(value, 'é');
+        String rule = "{ \"$or\": { \"a\": [ \"" + new String(value) + "\" ] } }";
+        String event = "{ \"$or\": { \"a\": \"" + new String(value) + "\" } }";
+
+        Machine machine = new Machine();
+        machine.addRule("reader", new StringReader(rule));
+        machine.addRule("stream", new ByteArrayInputStream(rule.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(new HashSet<>(asList("reader", "stream")), new HashSet<>(machine.rulesForJSONEvent(event)));
+    }
+
+    private interface RuleOperation {
+        void run() throws IOException;
+    }
+
+    private static void assertIOExceptionStartsWith(String message, RuleOperation operation) {
+        try {
+            operation.run();
+            fail("Expected an IOException: " + message);
+        } catch (IOException e) {
+            assertTrue(e.getMessage(), e.getMessage().startsWith(message));
+        }
+    }
 }
